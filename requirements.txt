@@ -1,0 +1,7 @@
+google-adk
+google-genai
+pymupdf4llm
+psycopg[binary]
+pgvector
+numpy
+python-dotenv
