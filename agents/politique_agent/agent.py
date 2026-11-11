@@ -3,7 +3,7 @@ import os
 from google.adk.agents import Agent
 
 from .prompts import instruction
-from .tools import calculer, lire_regle, lister_section, rechercher_regles
+from .tools import lire_regle, lister_section, rechercher_regles
 
 root_agent = Agent(
     name="politique_agent",
@@ -13,5 +13,5 @@ root_agent = Agent(
     # (pas besoin de relancer adk web après ré-indexation), et ADK n'essaie pas
     # d'interpréter les accolades {…} du texte comme des variables de session.
     instruction=lambda contexte: instruction(),
-    tools=[rechercher_regles, lire_regle, lister_section, calculer],
+    tools=[rechercher_regles, lire_regle, lister_section],
 )

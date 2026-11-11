@@ -1,4 +1,4 @@
-"""Étape 2 — texte Markdown -> règles (les "chunks" du RAG).
+"""Étape 2 — texte Markdown -> règles + fragments (les "chunks" du RAG).
 
 Usage : python ingestion/decouper.py
 Entrée : data/extrait.md   Sortie : data/regles.jsonl (une règle JSON par ligne)
@@ -7,6 +7,10 @@ Stratégie : découpage STRUCTUREL. Chaque numéro ("42", "42.5", "42.5.1") ouvr
 une nouvelle règle, qui s'étend jusqu'au numéro suivant. C'est bien meilleur
 qu'un découpage en blocs de N caractères pour un texte réglementaire : un chunk
 = une idée complète, avec un identifiant citable.
+
+Les règles longues sont ensuite sous-découpées en FRAGMENTS pour la recherche
+(parent-document retrieval). La recherche vectorielle porte sur les fragments,
+le LLM reçoit la règle complète.
 
 ⚠ Les regex ci-dessous sont génériques : à ajuster après avoir lu extrait.md.
 """
@@ -30,6 +34,15 @@ RENVOI = re.compile(r"\b(?:cf\.?|voir|selon|section|règle|article|paragraphe|§
 CLIENT = re.compile(r"\b[Cc]lient\s*:?\s*([A-Z][\w&-]+)")
 
 TAILLE_MAX_CONSEILLEE = 3500  # caractères (~800 tokens) : au-delà, on prévient
+CIBLE_FRAGMENT = 2000         # ~400-500 tokens : taille cible d'un fragment
+MIN_FRAGMENT = 400            # en dessous, on fusionne avec le suivant
+
+# Sous-titre interne (ex: "###### **FIN-PLA-002 - Plafond journalier global**")
+SOUS_TITRE = re.compile(r"^\s*#{1,6}\s+\*?\*?[A-Z]")
+# Début de tableau Markdown
+DEBUT_TABLEAU = re.compile(r"^\s*\|")
+# Ligne de séparation de tableau Markdown
+SEP_TABLEAU = re.compile(r"^\s*\|[-|: ]+\|\s*$")
 
 
 @dataclass
@@ -43,6 +56,7 @@ class Regle:
     renvois: list[str] = field(default_factory=list)
     page: int | None = None
     ordre: int = 0
+    fragments: list[dict] = field(default_factory=list)
 
 
 def numero(id_: str) -> list[int]:
@@ -108,8 +122,106 @@ def decouper(markdown: str) -> list[Regle]:
     return regles
 
 
+# ---------------------------------------------------------------------------
+# Fragmentation : sous-découpage des règles longues pour le parent-document
+# retrieval. Les règles courtes gardent un seul fragment = le texte complet.
+# ---------------------------------------------------------------------------
+
+def _est_dans_tableau(lignes: list[str], i: int) -> bool:
+    """True si la ligne i fait partie d'un tableau Markdown."""
+    return bool(DEBUT_TABLEAU.match(lignes[i]))
+
+
+def _decouper_en_blocs(texte: str) -> list[str]:
+    """Découpe un texte en blocs logiques : sous-titres, paragraphes, tableaux
+    (gardés entiers avec leur phrase d'introduction)."""
+    lignes = texte.split("\n")
+    blocs: list[str] = []
+    bloc_courant: list[str] = []
+
+    i = 0
+    while i < len(lignes):
+        ligne = lignes[i]
+
+        # Sous-titre interne → nouveau bloc
+        if SOUS_TITRE.match(ligne) and bloc_courant:
+            blocs.append("\n".join(bloc_courant))
+            bloc_courant = []
+
+        # Début de tableau : on prend aussi la ligne d'intro (dernière non-vide du bloc)
+        if DEBUT_TABLEAU.match(ligne) and not SEP_TABLEAU.match(ligne):
+            # Garder le tableau entier
+            table_lines: list[str] = []
+            while i < len(lignes) and (DEBUT_TABLEAU.match(lignes[i]) or not lignes[i].strip()):
+                table_lines.append(lignes[i])
+                i += 1
+                if i < len(lignes) and not DEBUT_TABLEAU.match(lignes[i]) and lignes[i].strip():
+                    break
+            # La ligne d'intro (dernière ligne non-vide avant le tableau) reste dans le bloc courant
+            bloc_courant.extend(table_lines)
+            continue
+
+        # Double saut de ligne → fin de paragraphe
+        if not ligne.strip() and bloc_courant and not bloc_courant[-1].strip():
+            blocs.append("\n".join(bloc_courant))
+            bloc_courant = []
+            i += 1
+            continue
+
+        bloc_courant.append(ligne)
+        i += 1
+
+    if bloc_courant:
+        blocs.append("\n".join(bloc_courant))
+
+    return [b.strip() for b in blocs if b.strip()]
+
+
+def fragmenter(regle: Regle) -> list[dict]:
+    """Produit les fragments d'une règle. Si la règle est courte, un seul fragment."""
+    texte = regle.texte.strip()
+    prefixe = f"[{regle.chemin}]\n"
+
+    if len(texte) <= CIBLE_FRAGMENT:
+        return [{"id": regle.id, "ordre": 0, "texte": prefixe + texte}]
+
+    blocs = _decouper_en_blocs(texte)
+
+    # Fusionner les blocs trop petits avec le suivant
+    fusionne: list[str] = []
+    tampon = ""
+    for bloc in blocs:
+        if tampon:
+            candidat = tampon + "\n\n" + bloc
+        else:
+            candidat = bloc
+        if len(candidat) < MIN_FRAGMENT:
+            tampon = candidat
+        else:
+            if tampon and len(tampon) >= MIN_FRAGMENT:
+                fusionne.append(tampon)
+                tampon = bloc
+            else:
+                tampon = candidat
+    if tampon:
+        if fusionne and len(tampon) < MIN_FRAGMENT:
+            fusionne[-1] = fusionne[-1] + "\n\n" + tampon
+        else:
+            fusionne.append(tampon)
+
+    # Si on n'a pas pu découper utilement, un seul fragment
+    if len(fusionne) <= 1:
+        return [{"id": regle.id, "ordre": 0, "texte": prefixe + texte}]
+
+    fragments = []
+    for i, bloc in enumerate(fusionne):
+        frag_id = f"{regle.id}#{i + 1}"
+        fragments.append({"id": frag_id, "ordre": i, "texte": prefixe + bloc})
+    return fragments
+
+
 def enrichir(regles: list[Regle]) -> None:
-    """Calcule chemin, client hérité et renvois."""
+    """Calcule chemin, client hérité, renvois, et fragments."""
     par_id = {r.id: r for r in regles}
     for r in regles:
         r.texte = re.sub(r"\n{3,}", "\n\n", r.texte).strip()
@@ -123,6 +235,7 @@ def enrichir(regles: list[Regle]) -> None:
             r.client = next((a.client for a in reversed(ancetres) if a.client), None)
         r.renvois = sorted({x for x in RENVOI.findall(r.texte) if x != r.id and x in par_id},
                            key=numero)
+        r.fragments = fragmenter(r)
 
 
 def main() -> None:
@@ -134,9 +247,13 @@ def main() -> None:
         for r in regles:
             f.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")
 
-    print(f"{len(regles)} règles -> {SORTIE}  ({len(vides)} titres sans texte écartés)")
+    n_frags = sum(len(r.fragments) for r in regles)
+    print(f"{len(regles)} règles, {n_frags} fragments -> {SORTIE}  ({len(vides)} titres sans texte écartés)")
     print(f"Sections : {sorted({r.section for r in regles}, key=int)}")
     print(f"Avec client : {sum(1 for r in regles if r.client)}  |  avec renvois : {sum(1 for r in regles if r.renvois)}")
+    multi = [r for r in regles if len(r.fragments) > 1]
+    if multi:
+        print(f"{len(multi)} règle(s) sous-découpée(s) : {[(r.id, len(r.fragments)) for r in multi]}")
     longues = [r for r in regles if len(r.texte) > TAILLE_MAX_CONSEILLEE]
     if longues:
         print(f"⚠ {len(longues)} règle(s) longues (> {TAILLE_MAX_CONSEILLEE} car.) : "

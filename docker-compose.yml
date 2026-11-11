@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: rag
       POSTGRES_DB: politique
     ports:
-      - "5432:5432"
+      - "5499:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # schema.sql est exécuté automatiquement au premier démarrage (volume vide)

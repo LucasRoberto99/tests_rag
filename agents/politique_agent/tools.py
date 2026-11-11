@@ -11,83 +11,127 @@ from typing import Optional
 
 from .db import connexion, embedder
 
-TOP_CANDIDATS = 20  # candidats récupérés par chaque méthode avant fusion
+TOP_CANDIDATS = 25  # candidats récupérés par chaque méthode avant fusion
 RRF_K = 60          # constante classique de la Reciprocal Rank Fusion
 
-# Recherche HYBRIDE en une requête :
-#  - vec : les 20 règles les plus proches sémantiquement (distance cosinus <=>, index HNSW)
-#  - txt : les 20 meilleures en plein texte (mots-clés, numéros, montants ; index GIN)
-#    plainto_tsquery met des ET entre les mots ; on les remplace par des OU, sinon
-#    une question en langage naturel ne matche presque jamais.
-#  - fusion RRF : score = Σ 1/(60 + rang). Robuste car on combine des RANGS et non
-#    des scores d'échelles différentes.
-#  - client : règles générales (client NULL) + celles du client demandé.
+# Recherche HYBRIDE parent-document :
+#  - vec : les 25 fragments les plus proches sémantiquement (distance cosinus)
+#  - txt : les 25 meilleures RÈGLES en plein texte (mots-clés sur le texte complet,
+#          car le full-text ne souffre pas de dilution)
+#  - fusion RRF : score par regle_id = Σ 1/(60 + rang)
+#  - regroupement par regle_id : on retourne les règles complètes
 SQL_RECHERCHE = """
 WITH q AS (
     SELECT replace(plainto_tsquery('french', %(question)s)::text, '&', '|')::tsquery AS tsq
 ),
-filtre AS (
+filtre_regles AS (
     SELECT * FROM regles
     WHERE %(client)s::text IS NULL OR client IS NULL OR lower(client) = lower(%(client)s)
 ),
+-- Recherche vectorielle sur les FRAGMENTS
 vec AS (
-    SELECT id, row_number() OVER (ORDER BY embedding <=> %(emb)s) AS rang
-    FROM filtre ORDER BY embedding <=> %(emb)s LIMIT %(n)s
+    SELECT f.id AS frag_id, f.regle_id, f.texte AS frag_texte,
+           row_number() OVER (ORDER BY f.embedding <=> %(emb)s) AS rang
+    FROM fragments f
+    JOIN filtre_regles r ON r.id = f.regle_id
+    ORDER BY f.embedding <=> %(emb)s
+    LIMIT %(n)s
 ),
+-- Recherche full-text sur les RÈGLES complètes
 txt AS (
-    SELECT id, row_number() OVER (ORDER BY ts_rank_cd(tsv, q.tsq) DESC) AS rang
-    FROM filtre, q WHERE q.tsq::text <> '' AND tsv @@ q.tsq
-    ORDER BY ts_rank_cd(tsv, q.tsq) DESC LIMIT %(n)s
+    SELECT id AS regle_id,
+           row_number() OVER (ORDER BY ts_rank_cd(tsv, q.tsq) DESC) AS rang
+    FROM filtre_regles, q
+    WHERE q.tsq::text <> '' AND tsv @@ q.tsq
+    ORDER BY ts_rank_cd(tsv, q.tsq) DESC
+    LIMIT %(n)s
+),
+-- Fusion RRF : on regroupe par regle_id
+scores AS (
+    SELECT regle_id,
+           coalesce(min(vec.frag_texte), '') AS meilleur_fragment,
+           sum(coalesce(1.0 / (%(rrf)s + vec.rang), 0)) AS score_vec,
+           max(coalesce(1.0 / (%(rrf)s + txt.rang), 0)) AS score_txt
+    FROM vec
+    FULL OUTER JOIN txt USING (regle_id)
+    GROUP BY regle_id
 )
-SELECT r.id, r.chemin, r.client, r.texte, r.page,
-       vec.rang AS rang_vecteur, txt.rang AS rang_texte,
-       coalesce(1.0 / (%(rrf)s + vec.rang), 0) + coalesce(1.0 / (%(rrf)s + txt.rang), 0) AS score
-FROM vec FULL OUTER JOIN txt USING (id)
-JOIN regles r USING (id)
+SELECT r.id, r.chemin, r.client, r.texte, r.page, r.renvois,
+       s.meilleur_fragment,
+       s.score_vec + s.score_txt AS score
+FROM scores s
+JOIN regles r ON r.id = s.regle_id
 ORDER BY score DESC
 LIMIT %(k)s
 """
 
+# Récupération des renvois un niveau
+SQL_RENVOIS = """
+SELECT id, chemin, client, texte, page
+FROM regles WHERE id = ANY(%(ids)s) ORDER BY ordre
+"""
 
-def rechercher_regles(question: str, client: Optional[str] = None, k: int = 5) -> dict:
+
+def rechercher_regles(question: str, client: Optional[str] = None, k: int = 3) -> dict:
     """Recherche les règles de la politique les plus pertinentes pour une question.
 
     À utiliser en PREMIER pour toute question sur la politique. Reformule la question
     de l'utilisateur en une requête claire et autonome (ex. "plafond de remboursement
-    des repas lors d'un déplacement"). Les résultats sont des extraits : utilise
-    lire_regle pour obtenir le texte complet d'une règle avant de conclure.
+    des repas lors d'un déplacement"). Les résultats sont des règles complètes avec
+    le passage le plus pertinent signalé. Utilise lire_regle pour explorer les
+    renvois si nécessaire.
 
     Args:
         question: la requête de recherche, en français.
         client: nom du client si la question concerne un client précis, sinon ne pas renseigner.
-        k: nombre de règles à retourner (5 par défaut, 10 maximum).
+        k: nombre de règles à retourner (3 par défaut, 8 maximum).
 
     Returns:
-        Les règles trouvées : id, chemin dans le document, extrait, page et score.
+        Les règles trouvées : id, chemin, texte complet, passage pertinent, page et score.
+        Les renvois cités par ces règles sont automatiquement inclus.
     """
-    k = max(1, min(int(k), 10))
+    k = max(1, min(int(k), 8))
     [emb] = embedder([question], tache="RETRIEVAL_QUERY")
     with connexion() as conn:
         lignes = conn.execute(
             SQL_RECHERCHE,
-            {"question": question, "client": client, "emb": emb, "n": TOP_CANDIDATS, "rrf": RRF_K, "k": k},
+            {"question": question, "client": client, "emb": emb,
+             "n": TOP_CANDIDATS, "rrf": RRF_K, "k": k},
         ).fetchall()
-    return {
-        "resultats": [
-            {
-                "id": id_,
-                "chemin": chemin,
-                "client": cli,
-                "extrait": texte if len(texte) <= 600 else texte[:600] + " […]",
-                "page": page,
-                # utile pour comprendre le RAG dans l'onglet Events d'adk web :
-                "rang_vecteur": rv,
-                "rang_texte": rt,
-                "score": round(float(score), 4),
-            }
-            for id_, chemin, cli, texte, page, rv, rt, score in lignes
-        ]
-    }
+
+        # Collecter les renvois des règles trouvées (un seul niveau)
+        ids_trouves = {row[0] for row in lignes}
+        tous_renvois = set()
+        for row in lignes:
+            for r in (row[5] or []):
+                if r not in ids_trouves:
+                    tous_renvois.add(r)
+
+        renvois_details = []
+        if tous_renvois:
+            renvois_details = conn.execute(
+                SQL_RENVOIS, {"ids": list(tous_renvois)}
+            ).fetchall()
+
+    resultats = [
+        {
+            "id": id_,
+            "chemin": chemin,
+            "client": cli,
+            "texte": texte,
+            "passage_pertinent": frag[:600] if frag else None,
+            "page": page,
+            "score": round(float(score), 4),
+        }
+        for id_, chemin, cli, texte, page, _renvois, frag, score in lignes
+    ]
+
+    renvois = [
+        {"id": id_, "chemin": chemin, "client": cli, "texte": texte, "page": page}
+        for id_, chemin, cli, texte, page in renvois_details
+    ]
+
+    return {"resultats": resultats, "renvois": renvois}
 
 
 def lire_regle(id: str) -> dict:

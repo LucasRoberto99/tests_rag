@@ -3,3 +3,4 @@
 __pycache__/
 data/extrait.md
 data/regles.jsonl
+*.db
