@@ -25,8 +25,9 @@ PREFIXE_SECTION = "section "  # renvoi vers une section entière : "section 13"
 
 @dataclass(frozen=True)
 class Reglages:
-    """Réglages de la recherche hybride. Les valeurs par défaut sont celles de
-    l'agent ; eval/eval_recherche.py --variantes en compare d'autres.
+    """Réglages de la recherche hybride. Les valeurs par défaut sont les valeurs
+    classiques ; celles de l'agent sont dans REGLAGES_AGENT, ci-dessous.
+    eval/eval_recherche.py --variantes en compare d'autres.
 
     rrf_k        : constante de la RRF, score = poids / (rrf_k + rang). 60 est la
                    valeur classique, pensée pour de longues listes ; plus elle est
@@ -47,7 +48,11 @@ class Reglages:
     poids_titre: bool = False
 
 
-REGLAGES_AGENT = Reglages()
+# Réglages de l'agent, choisis par évaluation (docs/revue-rag.md, « Leviers testés ») :
+# rrf_k = 10 donne 92 % de rappel sur 20 cas contre 80 % avec 60, sans dégrader
+# aucun cas. Avec 60, un 1er vectoriel absent du plein texte (1/61) passait
+# derrière tout article présent dans les deux listes (au moins 2/85).
+REGLAGES_AGENT = Reglages(rrf_k=10)
 
 
 def connexion() -> psycopg.Connection:

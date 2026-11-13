@@ -187,7 +187,34 @@ Les articles clients sont justement ceux qui ratent le plein texte : très court
 | vec x2 | la liste vectorielle compte double dans la fusion |
 | rrf 20 / rrf 10 + titre + log | combinaisons |
 
-Un levier à la fois d'abord, pour savoir ce qui change quoi. Résultats à consigner ici, sur une vingtaine de cas, avant de changer les réglages de l'agent (`REGLAGES_AGENT`).
+Un levier à la fois d'abord, pour savoir ce qui change quoi.
+
+### Résultats (20 cas, k = 8, avec filtre, 13/11/2026)
+
+| Variante | Rappel moyen | Cas complets | Cas dégradés par rapport à rrf 60 |
+| --- | --- | --- | --- |
+| rrf 60 (ancien réglage) | 80 % | 14/20 | — |
+| rrf 20 | 82 % | 15/20 | aucun |
+| **rrf 10** | **92 %** | **18/20** | **aucun** |
+| norm. log | 80 % | 14/20 | aucun |
+| norm. longueur | 85 % | 15/20 | hotel-londres, alcool-chanel, alcool-richemont |
+| titre x10 | 83 % | 15/20 | taxi-nuit |
+| vec x2 | 82 % | 15/20 | aucun |
+| rrf 20 + titre + log | 86 % | 15/20 | taxi-nuit, alcool-chanel |
+| rrf 10 + titre + log | 86 % | 15/20 | taxi-nuit, alcool-chanel |
+
+Contamination : 0 pour toutes les variantes (filtre client actif).
+
+**Décision : `REGLAGES_AGENT = Reglages(rrf_k=10)`.** C'est la meilleure variante et la seule à corriger les cas clients sans rien casser. Elle avait été repérée sur les 6 premiers cas ; sur les 14 cas ajoutés ensuite, qui n'ont pas servi à la choisir, elle corrige `alcool-repas-seul` et `hotel-paris-lvmh` et n'en dégrade aucun.
+
+- **Pourquoi rrf 10 et pas rrf 20 :** avec 10, un 1er vectoriel vaut `1/11` = 0,091 et passe devant tout article classé au-delà du 12e rang dans les deux listes. Avec 20, `1/21` = 0,048 reste sous la plupart des articles présents dans les deux listes.
+- **Pourquoi « vec x2 » ne suffit pas :** doubler le poids du vectoriel double aussi la part vectorielle des articles présents dans les deux listes, qui gardent en plus leur bonus plein texte.
+- **Pourquoi pas le titre ni la normalisation :** ils agissent sur le classement plein texte et déplacent d'autres articles au passage ; combinés à rrf 10, ils font moins bien que rrf 10 seul.
+
+**Deux cas échouent dans toutes les variantes**, donc pour une autre raison que le réglage :
+
+- `repas-seul-bureau` / `REP-IND-002` : l'article tient en une phrase (« Le plafond général est de 25 € par personne… ») sans mot commun avec la question. L'agent trouve `REP-IND-001` et peut lire la section 11 avec `lister_section`.
+- `marque-dior` / `CLI-AUTH-004` : l'article cite pourtant « Dior » mot pour mot. Reste à examiner avec `--detail`.
 
 **Levier d'architecture, indépendant du classement :** une section client ne compte que 14 ou 15 articles. Quand un client est déclaré, la section entière peut être ajoutée au contexte de l'agent de décision ; la recherche n'a plus qu'à trouver les règles générales.
 

@@ -61,7 +61,7 @@ python eval/eval_recherche.py --variantes --detail      # + codes manquants par 
 python eval/eval_recherche.py --rrf-k 20 --poids-titre  # un réglage précis, avec et sans filtre
 ```
 
-Réglages disponibles : `--rrf-k` (constante RRF, 60 par défaut), `--poids-vec` et `--poids-txt` (poids des deux listes), `--normalisation` (0, 1 ou 2, voir `ts_rank_cd`), `--poids-titre` (chemin et titre au poids A). Les valeurs de l'agent sont dans `REGLAGES_AGENT` (`agents/politique_agent/db.py`) : on ne les change qu'après évaluation.
+Réglages disponibles : `--rrf-k` (constante RRF, 10 pour l'agent), `--poids-vec` et `--poids-txt` (poids des deux listes), `--normalisation` (0, 1 ou 2, voir `ts_rank_cd`), `--poids-titre` (chemin et titre au poids A). Les valeurs de l'agent sont dans `REGLAGES_AGENT` (`agents/politique_agent/db.py`) : on ne les change qu'après évaluation.
 
 Les cas sont dans `eval/cas_recherche.yaml`. Les 6 cas actuels sont des **exemples à valider**, à compléter jusqu'à une vingtaine. Le script lance chaque cas avec et sans filtre client, puis affiche par cas et au total :
 - le **rappel** : la part des codes attendus dans les `k` résultats ;

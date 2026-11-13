@@ -159,7 +159,7 @@ def variantes_a_comparer():
     deux combinaisons. Un levier à la fois, pour savoir ce qui change quoi."""
     from politique_agent.db import Reglages
     return [
-        ("actuel (rrf 60)", Reglages()),
+        ("classique (rrf 60)", Reglages()),
         ("rrf 20", Reglages(rrf_k=20)),
         ("rrf 10", Reglages(rrf_k=10)),
         ("norm. log", Reglages(normalisation=1)),
