@@ -4,7 +4,7 @@ Usage : python ingestion/extraire.py [data/FIN-EXP-2026.pdf]
 Sortie : data/extrait.md  (à OUVRIR et LIRE : la qualité du RAG commence ici)
 
 Le fichier contient des marqueurs <!-- page N --> pour que decouper.py sache
-sur quelle page commence chaque règle.
+sur quelle page commence chaque article.
 """
 
 import re
@@ -25,8 +25,17 @@ MARGES = (0, 40, 0, 40)
 # Lignes à supprimer quoi qu'il arrive (numéros de page, etc.)
 BRUIT = [
     re.compile(r"^\s*(page\s*)?\d+\s*(/|sur)\s*\d+\s*$", re.I),  # "Page 3 / 40"
+    re.compile(r"^\s*page\s+\d+\s*$", re.I),                     # "Page 3" (pied de page)
     re.compile(r"^\s*-?\s*\d+\s*-?\s*$"),                        # "- 3 -" ou "3"
 ]
+# Le pied "Page N" n'est pas une ligne répétée (N change à chaque page). Laissé
+# dans le texte, il polluait les articles et empêchait le recollage des phrases
+# coupées par un saut de page ("Les frais Page 7 obligatoires…", FIN-DAT-007).
+
+# Pas de recollage des césures ici : pymupdf4llm supprime déjà lui-même les
+# tirets de fin de ligne (helpers/document_layout.py, sans option pour le
+# désactiver), ce qui abîme des codes ("FIN-↵HIE-007" -> "FINHIE-007").
+# La réparation se fait dans decouper.py, à partir des codes des titres d'articles.
 
 
 def extraire_pages(pdf: Path) -> list[tuple[int, str]]:
@@ -57,7 +66,6 @@ def nettoyer_page(texte: str, repetees: set[str]) -> str:
             continue
         lignes.append(l.rstrip())
     texte = "\n".join(lignes)
-    texte = re.sub(r"(\w)-\n(\w)", r"\1\2", texte)  # césures "rembour-\nsement"
     texte = re.sub(r"\n{3,}", "\n\n", texte)
     return texte.strip()
 

@@ -1,43 +1,48 @@
--- Schéma de la base de connaissances.
--- Exécuté automatiquement par docker-compose au premier démarrage,
+-- Schéma de la base de connaissances (version 3 : un article = une ligne).
+-- Exécuté automatiquement par docker-compose au premier démarrage (volume vide),
 -- ou à la main : psql $DATABASE_URL -f ingestion/schema.sql
+--
+-- ⚠ Si une base créée avec l'ancien schéma (tables regles / fragments) existe,
+--   recréer le volume : docker compose down -v && docker compose up -d
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- Source de vérité : une ligne par règle du document, texte complet.
--- Pas d'embedding ici : la recherche vectorielle passe par les fragments.
-CREATE TABLE IF NOT EXISTS regles (
-    id        text PRIMARY KEY,          -- numéro de la règle, ex. "42.5"
-    section   text NOT NULL,             -- section de premier niveau, ex. "42"
-    titre     text,                      -- titre de la règle (peut être vide)
-    chemin    text NOT NULL,             -- "42 Frais de mission › 42.5 Repas"
-    client    text,                      -- NULL = règle générale, sinon client concerné
-    texte     text NOT NULL,             -- texte intégral de la règle
-    renvois   text[] NOT NULL DEFAULT '{}',  -- ids des règles citées ("cf. 12.3")
-    page      int,                       -- page du PDF où commence la règle
-    ordre     int NOT NULL,              -- position dans le document (pour lister dans l'ordre)
-
-    -- Recherche plein texte sur la règle complète (dictionnaire français)
-    tsv tsvector GENERATED ALWAYS AS (to_tsvector('french', chemin || ' ' || texte)) STORED
+-- Sommaire : une ligne par section de premier niveau ("13", "42").
+CREATE TABLE IF NOT EXISTS sections (
+    numero    text PRIMARY KEY,          -- "36"
+    titre     text NOT NULL,             -- "Règles applicables aux missions Hermès"
+    client    text,                      -- NULL = section générale, sinon client concerné
+    ordre     int NOT NULL               -- position dans le document
 );
 
-CREATE INDEX IF NOT EXISTS regles_tsv_idx ON regles USING gin (tsv);
-CREATE INDEX IF NOT EXISTS regles_section_idx ON regles (section);
-CREATE INDEX IF NOT EXISTS regles_client_idx ON regles (client);
+-- Une ligne par article codé ("CLI-HER-003"), ou par bloc sans code ("42.1",
+-- "44") : c'est l'unité de recherche ET l'unité renvoyée au LLM.
+CREATE TABLE IF NOT EXISTS articles (
+    code          text PRIMARY KEY,          -- "CLI-HER-003", ou numéro du bloc ("42.5")
+    section       text NOT NULL REFERENCES sections(numero),
+    chemin        text NOT NULL,             -- "36 Règles applicables aux missions Hermès › CLI-HER-003 Repas client"
+    titre         text NOT NULL,             -- "Repas client"
+    client        text,                      -- NULL = règle générale (y compris CLI-AUTH-*), sinon client
+    texte         text NOT NULL,             -- texte de l'article, sans titre ni préfixe
+    texte_indexe  text NOT NULL,             -- "[chemin]\ntexte" : ce qui est embeddé ET indexé en plein texte
+    page          int,                       -- page du PDF où commence l'article
+    ordre         int NOT NULL UNIQUE,       -- position dans le document
+    -- Codes cités dans le texte ("FIN-HIE-007"), blocs ("42.5") et sections
+    -- entières, préfixées pour les distinguer des codes ("section 13").
+    renvois       text[] NOT NULL DEFAULT '{}',
 
--- Fragments : morceaux de règles utilisés pour la recherche vectorielle.
--- Chaque règle courte a un seul fragment ; les longues sont sous-découpées.
-CREATE TABLE IF NOT EXISTS fragments (
-    id                  text PRIMARY KEY,       -- "10#1", "10#2", ou "3" si fragment unique
-    regle_id            text NOT NULL REFERENCES regles(id) ON DELETE CASCADE,
-    ordre               int NOT NULL,           -- position du fragment dans la règle
-    texte               text NOT NULL,          -- texte du fragment (préfixé du chemin)
-    embedding           vector(768),            -- doit correspondre à EMBED_DIM
-    version_chunking    text NOT NULL DEFAULT '1',
-    modele_embedding    text,
+    embedding         vector(768),           -- doit correspondre à EMBED_DIM
+    version_chunking  text NOT NULL DEFAULT '3',  -- 3 = article (2 = section + fragments)
+    modele_embedding  text,
 
-    tsv tsvector GENERATED ALWAYS AS (to_tsvector('french', texte)) STORED
+    -- Plein texte (dictionnaire français) sur le MÊME texte que l'embedding.
+    tsv tsvector GENERATED ALWAYS AS (to_tsvector('french', texte_indexe)) STORED
 );
 
-CREATE INDEX IF NOT EXISTS fragments_regle_idx ON fragments (regle_id);
-CREATE INDEX IF NOT EXISTS fragments_tsv_idx ON fragments USING gin (tsv);
+CREATE INDEX IF NOT EXISTS articles_tsv_idx ON articles USING gin (tsv);
+CREATE INDEX IF NOT EXISTS articles_section_idx ON articles (section);
+CREATE INDEX IF NOT EXISTS articles_client_idx ON articles (client);
+
+-- Pas d'index HNSW / IVFFlat sur embedding : choix assumé. Avec ~380 vecteurs,
+-- la recherche exacte (parcours complet) est instantanée et sans perte de rappel.
+-- À reconsidérer au-delà de quelques dizaines de milliers d'articles.
