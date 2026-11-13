@@ -56,7 +56,12 @@ adk web agents           # puis choisir politique_agent
 python eval/eval_recherche.py --verifier     # contrôle le fichier de cas (sans base ni API)
 python eval/eval_recherche.py                # k = 8, avec et sans filtre client
 python eval/eval_recherche.py --k 5 --detail # autre k, et les résultats de chaque cas
+python eval/eval_recherche.py --variantes    # compare les réglages de la recherche (avec filtre)
+python eval/eval_recherche.py --variantes --detail      # + codes manquants par variante
+python eval/eval_recherche.py --rrf-k 20 --poids-titre  # un réglage précis, avec et sans filtre
 ```
+
+Réglages disponibles : `--rrf-k` (constante RRF, 60 par défaut), `--poids-vec` et `--poids-txt` (poids des deux listes), `--normalisation` (0, 1 ou 2, voir `ts_rank_cd`), `--poids-titre` (chemin et titre au poids A). Les valeurs de l'agent sont dans `REGLAGES_AGENT` (`agents/politique_agent/db.py`) : on ne les change qu'après évaluation.
 
 Les cas sont dans `eval/cas_recherche.yaml`. Les 6 cas actuels sont des **exemples à valider**, à compléter jusqu'à une vingtaine. Le script lance chaque cas avec et sans filtre client, puis affiche par cas et au total :
 - le **rappel** : la part des codes attendus dans les `k` résultats ;

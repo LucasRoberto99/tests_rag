@@ -157,6 +157,40 @@ Le filtre est utile s'il réduit la contamination **sans faire baisser le rappel
 
 **Observation hors API, à confirmer par l'évaluation.** Seule la moitié plein texte a pu être mesurée ici. En mode OU, `ts_rank_cd` ne pondère pas les mots rares : « client » ou « plafond » pèsent autant que « Hermès ». Résultat : pour « Plafond d'un dîner client avec un représentant Hermès », `CLI-HER-003` n'arrive que 52e en plein texte, même avec le filtre, donc hors des 25 candidats. Il ne peut remonter que par le vecteur. Par ailleurs, la configuration `french` ne retire pas les accents : sans filtre, « Oreal » ne correspond pas à « Oréal ».
 
+### Premiers résultats (6 cas d'exemple, k = 8, 13/11/2026)
+
+| | Avec filtre | Sans filtre |
+| --- | --- | --- |
+| Rappel moyen | 75 % | 78 % |
+| Contamination | **0** | **9** (6 cas sur 6) |
+| Codes interdits remontés | 0 | 5 |
+
+- **Filtre client : conservé.** Le rappel est équivalent, mais sans filtre chaque recherche remonte des règles d'autres clients. Exemple : « Plafond d'une nuit d'hôtel à Londres », sans client, remonte `CLI-CHA-009 Hôtel à Londres` (Chanel) en 2e position. À confirmer sur une vingtaine de cas.
+- **Le nom du client dans la question ne suffit pas :** même avec « Hermès » ou « Kering » dans la question, `CLI-HER-003` et `CLI-KER-006` manquent.
+
+### Problème révélé : la fusion RRF étouffe les meilleurs résultats vectoriels
+
+`CLI-KER-006` est **1er en vectoriel** mais absent des 25 candidats plein texte : son score RRF vaut au mieux `1/(60+1)` = 0,0164. Or tout article présent dans les deux listes, même au 25e rang, obtient au moins `2/(60+25)` = 0,0235. **N'importe quel article présent dans les deux listes passe donc devant le 1er vectoriel absent du plein texte.**
+
+Les articles clients sont justement ceux qui ratent le plein texte : très courts, ils perdent contre les articles longs qui répètent « plafond » ou « client » (pas de normalisation par la longueur, mode OU). À l'inverse, des articles hors sujet (`FIN-STA-003`, `FIN-HIE-007`) entrent grâce au plein texte seul.
+
+### Leviers testés
+
+`Reglages` (dans `agents/politique_agent/db.py`) rend la recherche paramétrable. `eval_recherche.py --variantes` compare, sur les mêmes embeddings et avec filtre :
+
+| Variante | Levier |
+| --- | --- |
+| actuel (rrf 60) | référence |
+| rrf 20, rrf 10 | constante RRF plus petite : les premiers rangs pèsent plus. Avec 10, un 1er vectoriel vaut `1/11` = 0,091 et passe devant tout article classé au-delà du 12e rang dans les deux listes |
+| norm. log, norm. longueur | normalisation de `ts_rank_cd` (1 : `1 + log(longueur)`, 2 : longueur) : les articles courts ne sont plus pénalisés |
+| titre x10 | chemin (section, code, titre) au poids A, corps au poids D : « Repas client », « Kering » dans le titre comptent davantage |
+| vec x2 | la liste vectorielle compte double dans la fusion |
+| rrf 20 / rrf 10 + titre + log | combinaisons |
+
+Un levier à la fois d'abord, pour savoir ce qui change quoi. Résultats à consigner ici, sur une vingtaine de cas, avant de changer les réglages de l'agent (`REGLAGES_AGENT`).
+
+**Levier d'architecture, indépendant du classement :** une section client ne compte que 14 ou 15 articles. Quand un client est déclaré, la section entière peut être ajoutée au contexte de l'agent de décision ; la recherche n'a plus qu'à trouver les règles générales.
+
 ---
 
 ## Choix assumés
