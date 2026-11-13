@@ -2,7 +2,7 @@
 
 > Revue du 12 novembre 2026, sur la politique **FIN-EXP-2026 v3.3** (31 pages).
 > Les mesures viennent d'une exécution réelle de `ingestion/extraire.py` et `ingestion/decouper.py` (pymupdf4llm 2.1).
-> Rien n'a encore été modifié dans le code : ce document fixe les décisions à appliquer.
+> Ce document fixe les décisions. Leur mise en œuvre est décrite à la fin (« Mise en œuvre »).
 
 ---
 
@@ -83,8 +83,10 @@
 **Correctif.** Une réparation après extraction :
 
 1. construire le dictionnaire des codes valides à partir des **titres d'articles**, qui sont intacts (ils commencent une ligne) ;
-2. remplacer tout mot qui correspond à un code connu sans l'un de ses tirets (`FINHIE-007` → `FIN-HIE-007`) ;
+2. remplacer tout mot qui correspond à un code connu sans l'un de ses tirets (`FINHIE-007` → `FIN-HIE-007`), ou avec un tiret suivi d'une espace : `FIN- DEF-013`, dans l'article `CLI-HER-002` ;
 3. signaler pendant l'ingestion tout mot qui ressemble à un code sans correspondre à aucun article.
+
+Une troisième variante est apparue à la mise en œuvre : `TRP-<br>TAX-002`, un code coupé dans une cellule de tableau (matrice 42.2). Elle est réparée de la même façon.
 
 ---
 
@@ -139,6 +141,24 @@
 
 ---
 
+## Évaluation de la recherche
+
+**But : trancher si le filtre client est utile.** L'argument contraire : la recherche hybride suffirait si le nom du client figure dans la question, car le plein texte et le vecteur le retrouvent. L'évaluation compare donc les deux modes, sur le même embedding de question :
+
+- **avec filtre** : `client IS NULL OR client = <client normalisé>` ;
+- **sans filtre** : le nom du client n'apparaît que dans le texte de la question.
+
+**Méthode.** `eval/eval_recherche.py` appelle directement la recherche de `db.py`, sans LLM ni agent, sur les cas de `eval/cas_recherche.yaml` (question, client, codes attendus, codes interdits). Deux mesures sur les `k` premiers résultats (8 par défaut) :
+
+- **rappel** : la part des codes attendus présents ;
+- **contamination** : le nombre de résultats appartenant à un autre client que celui du cas. Pour un cas sans client, tout article client compte.
+
+Le filtre est utile s'il réduit la contamination **sans faire baisser le rappel**. Les catégories à couvrir : dépenses sans client (repas seul, taxi de nuit, hôtel), repas client chez deux clients aux règles proches (`CLI-HER-003` / `CLI-KER-006`), variantes d'écriture (« Hermes », « L'Oreal Luxe »).
+
+**Observation hors API, à confirmer par l'évaluation.** Seule la moitié plein texte a pu être mesurée ici. En mode OU, `ts_rank_cd` ne pondère pas les mots rares : « client » ou « plafond » pèsent autant que « Hermès ». Résultat : pour « Plafond d'un dîner client avec un représentant Hermès », `CLI-HER-003` n'arrive que 52e en plein texte, même avec le filtre, donc hors des 25 candidats. Il ne peut remonter que par le vecteur. Par ailleurs, la configuration `french` ne retire pas les accents : sans filtre, « Oreal » ne correspond pas à « Oréal ».
+
+---
+
 ## Choix assumés
 
 - **`calculer` retiré** : les calculs sont simples, et l'outil ajoutait de la latence et du coût. Supprimer le code mort dans `tools.py` et corriger la docstring, qui annonce encore « Les 4 outils ».
@@ -148,6 +168,28 @@
 
 - Un **rapport d'ingestion** à chaque version du PDF : nombre d'articles, codes réparés ou inconnus, articles par client. L'ingestion s'arrête sur les incohérences.
 - Un **jeu de questions de référence** (question → codes attendus), rejoué à chaque nouvelle version avant de mettre l'index en service.
+
+## Mise en œuvre
+
+Mesures après réindexation (`decouper.py`, sans API) :
+
+| Élément | Mesure |
+| --- | --- |
+| Articles codés | **371** |
+| Blocs sans code | **7** : `42`, `42.1` à `42.5`, `44` |
+| Codes réparés | **8** : les 6 connus, `FIN- DEF-013`, `TRP-<br>TAX-002` |
+| Codes inconnus | **0** |
+| Articles par client | LVMH 14, Chanel 15, Hermès 14, Kering 15, Richemont 14, L’Oréal Luxe 14 ; 292 généraux, blocs compris |
+| Renvois | 102 dans 71 unités : 82 vers des articles, 2 vers des blocs (`42.5`), 18 vers des sections |
+
+Choix faits à la mise en œuvre :
+
+- **Journal de consolidation non indexé** : il est informatif (la disposition finale le dit), et il cite des dizaines de codes qu'il ne fait que lister. La recherche le ferait remonter sur presque toutes les questions. Même traitement pour la note de version et le sommaire, en tête du document.
+- **Forme des renvois** : un code (`FIN-HIE-007`) ou un numéro de bloc (`42.5`) se lit avec `lire_regle` ; une section entière est stockée sous la forme `section 13` et se lit avec `lister_section`. « sections 34 à 39 » donne les six sections ; « sections 1 à 44 », qui désigne tout le document, est ignoré.
+- **Filtre actif sans client** : seules les règles générales sont cherchées (`client IS NULL`).
+- **Client inconnu** : `rechercher_regles` renvoie une erreur avec la liste des clients autorisés, sans lancer de recherche.
+- **Deux défauts d'extraction corrigés en plus** : le pied de page « Page N » restait dans le texte et cassait une phrase de `FIN-DAT-007` au recollage des pages ; deux titres débordent sur le corps dans le PDF lui-même (`FIN-PLA-007` « … facturé », `CTL-COH-001` « … déclaration »).
+- **Schéma** : les tables `regles` et `fragments` sont remplacées par `sections` et `articles`. Il faut recréer le volume Docker (`docker compose down -v`).
 
 ## Reste à décider
 
