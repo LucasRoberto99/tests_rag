@@ -5,3 +5,4 @@ psycopg[binary]
 pgvector
 numpy
 python-dotenv
+pyyaml

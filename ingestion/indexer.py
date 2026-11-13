@@ -1,12 +1,15 @@
-"""Étape 3 — règles + fragments -> embeddings -> Postgres.
+"""Étape 3 — articles -> embeddings -> Postgres.
 
 Usage : python ingestion/indexer.py
-Entrée : data/regles.jsonl
+Entrée : data/articles.jsonl (produit par decouper.py)
 
-Insère les règles (source de vérité, sans embedding) dans `regles`
-et les fragments (avec embeddings) dans `fragments`.
+Remplit `sections` (le sommaire) et `articles` (une ligne par article ou bloc,
+avec son embedding). L'embedding est calculé sur `texte_indexe`, c'est-à-dire
+le texte préfixé de son chemin ; la colonne tsvector est générée par Postgres
+à partir du même texte.
 
-Relançable sans risque : chaque entrée est mise à jour (upsert) par son id.
+Relançable sans risque : chaque ligne est mise à jour (upsert) par son code, et
+les articles disparus du PDF sont supprimés.
 """
 
 import json
@@ -19,69 +22,80 @@ sys.path.insert(0, str(RACINE / "agents"))
 
 from politique_agent.db import connexion, embedder  # noqa: E402
 
-ENTREE = RACINE / "data" / "regles.jsonl"
+ENTREE = RACINE / "data" / "articles.jsonl"
 LOT = 50  # nombre de textes envoyés par appel à l'API d'embedding
-VERSION_CHUNKING = "2"
+VERSION_CHUNKING = "3"  # 3 = un article par ligne (2 = sections + fragments)
 MODELE_EMBEDDING = os.environ.get("EMBED_MODEL", "gemini-embedding-001")
 
 
-def main() -> None:
-    regles = [json.loads(l) for l in ENTREE.read_text(encoding="utf-8").splitlines() if l.strip()]
-    tous_fragments = []
-    for r in regles:
-        for f in r.get("fragments", []):
-            f["regle_id"] = r["id"]
-            tous_fragments.append(f)
+def sections_de(articles: list[dict]) -> list[dict]:
+    """Sommaire déduit des articles : (numéro, titre, client), dans l'ordre du document."""
+    vues: dict[str, dict] = {}
+    for a in articles:
+        vues.setdefault(a["section"], {"numero": a["section"], "titre": a["section_titre"],
+                                       "client": a["client"], "ordre": len(vues)})
+    return list(vues.values())
 
-    print(f"{len(regles)} règles, {len(tous_fragments)} fragments, "
+
+def main() -> None:
+    if not ENTREE.exists():
+        sys.exit(f"{ENTREE} introuvable : lancer d'abord ingestion/decouper.py")
+    articles = [json.loads(l) for l in ENTREE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    sections = sections_de(articles)
+    print(f"{len(articles)} articles et blocs, {len(sections)} sections, "
           f"modèle {MODELE_EMBEDDING} ({os.environ.get('EMBED_DIM', 768)} dim)")
 
-    with connexion() as conn:
-        # --- Règles (sans embedding) ---
-        ids_regles = [r["id"] for r in regles]
-        conn.execute("DELETE FROM regles WHERE NOT (id = ANY(%s))", (ids_regles,))
-        for r in regles:
+    with connexion() as conn, conn.transaction():
+        # Une seule transaction : en cas d'erreur (API, réseau), la base garde
+        # l'index précédent au lieu d'un mélange des deux versions.
+        conn.execute("DELETE FROM articles WHERE NOT (code = ANY(%s))", ([a["code"] for a in articles],))
+        conn.execute("DELETE FROM sections WHERE NOT (numero = ANY(%s))", ([s["numero"] for s in sections],))
+        # ordre est UNIQUE : on libère les positions avant de réécrire
+        conn.execute("UPDATE articles SET ordre = -ordre - 1")
+        for s in sections:
             conn.execute(
                 """
-                INSERT INTO regles (id, section, titre, chemin, client, texte, renvois, page, ordre)
-                VALUES (%(id)s, %(section)s, %(titre)s, %(chemin)s, %(client)s, %(texte)s,
-                        %(renvois)s, %(page)s, %(ordre)s)
-                ON CONFLICT (id) DO UPDATE SET
-                    section = EXCLUDED.section, titre = EXCLUDED.titre, chemin = EXCLUDED.chemin,
-                    client = EXCLUDED.client, texte = EXCLUDED.texte, renvois = EXCLUDED.renvois,
-                    page = EXCLUDED.page, ordre = EXCLUDED.ordre
+                INSERT INTO sections (numero, titre, client, ordre)
+                VALUES (%(numero)s, %(titre)s, %(client)s, %(ordre)s)
+                ON CONFLICT (numero) DO UPDATE SET
+                    titre = EXCLUDED.titre, client = EXCLUDED.client, ordre = EXCLUDED.ordre
                 """,
-                r,
+                s,
             )
-        print(f"  {len(regles)} règles insérées")
 
-        # --- Fragments (avec embeddings) ---
-        ids_fragments = [f["id"] for f in tous_fragments]
-        conn.execute("DELETE FROM fragments WHERE NOT (id = ANY(%s))", (ids_fragments,))
-        for i in range(0, len(tous_fragments), LOT):
-            lot = tous_fragments[i:i + LOT]
-            vecteurs = embedder([f["texte"] for f in lot], tache="RETRIEVAL_DOCUMENT")
-            for f, v in zip(lot, vecteurs):
+        for i in range(0, len(articles), LOT):
+            lot = articles[i:i + LOT]
+            vecteurs = embedder([a["texte_indexe"] for a in lot], tache="RETRIEVAL_DOCUMENT")
+            for a, v in zip(lot, vecteurs):
                 conn.execute(
                     """
-                    INSERT INTO fragments (id, regle_id, ordre, texte, embedding,
-                                           version_chunking, modele_embedding)
-                    VALUES (%(id)s, %(regle_id)s, %(ordre)s, %(texte)s, %(embedding)s,
+                    INSERT INTO articles (code, section, chemin, titre, client, texte, texte_indexe,
+                                          page, ordre, renvois, embedding,
+                                          version_chunking, modele_embedding)
+                    VALUES (%(code)s, %(section)s, %(chemin)s, %(titre)s, %(client)s, %(texte)s,
+                            %(texte_indexe)s, %(page)s, %(ordre)s, %(renvois)s, %(embedding)s,
                             %(version_chunking)s, %(modele_embedding)s)
-                    ON CONFLICT (id) DO UPDATE SET
-                        regle_id = EXCLUDED.regle_id, ordre = EXCLUDED.ordre,
-                        texte = EXCLUDED.texte, embedding = EXCLUDED.embedding,
+                    ON CONFLICT (code) DO UPDATE SET
+                        section = EXCLUDED.section, chemin = EXCLUDED.chemin,
+                        titre = EXCLUDED.titre, client = EXCLUDED.client,
+                        texte = EXCLUDED.texte, texte_indexe = EXCLUDED.texte_indexe,
+                        page = EXCLUDED.page, ordre = EXCLUDED.ordre, renvois = EXCLUDED.renvois,
+                        embedding = EXCLUDED.embedding,
                         version_chunking = EXCLUDED.version_chunking,
                         modele_embedding = EXCLUDED.modele_embedding
                     """,
-                    {**f, "embedding": v, "version_chunking": VERSION_CHUNKING,
+                    {**a, "embedding": v, "version_chunking": VERSION_CHUNKING,
                      "modele_embedding": MODELE_EMBEDDING},
                 )
-            print(f"  fragments {min(i + LOT, len(tous_fragments))}/{len(tous_fragments)}")
+            print(f"  articles {min(i + LOT, len(articles))}/{len(articles)}")
 
-        n_r = conn.execute("SELECT count(*) FROM regles").fetchone()[0]
-        n_f = conn.execute("SELECT count(*) FROM fragments").fetchone()[0]
-    print(f"OK — {n_r} règles, {n_f} fragments en base.")
+        n_a = conn.execute("SELECT count(*) FROM articles").fetchone()[0]
+        n_s = conn.execute("SELECT count(*) FROM sections").fetchone()[0]
+        par_client = conn.execute(
+            "SELECT coalesce(client, '(général)'), count(*) FROM articles GROUP BY 1 ORDER BY 1"
+        ).fetchall()
+    print(f"OK — {n_a} articles et blocs, {n_s} sections en base.")
+    print("Par client : " + ", ".join(f"{c} {n}" for c, n in par_client))
 
 
 if __name__ == "__main__":

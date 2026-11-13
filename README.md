@@ -1,0 +1,64 @@
+# tests_rag
+
+Banc d'essai RAG sur la politique de notes de frais **FIN-EXP-2026** (`data/FIN-EXP-2026.pdf`, v3.3).
+Les décisions de conception sont dans [`docs/revue-rag.md`](docs/revue-rag.md).
+
+Pipeline : PDF → `data/extrait.md` → `data/articles.jsonl` (un article par ligne) → PostgreSQL + pgvector → agent ADK.
+
+## Prérequis
+
+- Python 3.10 ou plus, Docker.
+- Une clé d'API Gemini.
+- Un fichier `.env` à la racine :
+
+  ```
+  GOOGLE_API_KEY=...
+  DATABASE_URL=postgresql://rag:rag@localhost:5499/politique
+  # facultatif : EMBED_MODEL=gemini-embedding-001, EMBED_DIM=768, AGENT_MODEL=...
+  ```
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Base de données
+
+```bash
+docker compose up -d     # PostgreSQL 17 + pgvector, port 5499 ; applique ingestion/schema.sql au premier démarrage
+```
+
+`schema.sql` n'est exécuté que sur un volume vide. **Après une modification du schéma**, comme le passage des tables `regles`/`fragments` à `sections`/`articles`, il faut recréer le volume :
+
+```bash
+docker compose down -v && docker compose up -d
+```
+
+## Ingestion
+
+```bash
+python ingestion/extraire.py    # PDF -> data/extrait.md (à relire)
+python ingestion/decouper.py    # -> data/articles.jsonl + rapport d'ingestion
+python ingestion/indexer.py     # embeddings Gemini + insertion en base (clé et base nécessaires)
+```
+
+`decouper.py` affiche le rapport : articles, blocs sans code, codes réparés, codes inconnus, articles par client, renvois. Il s'arrête sans rien écrire en cas d'incohérence bloquante (code en double, article vide). Valeurs attendues pour la v3.3 : 371 articles, 7 blocs, 8 codes réparés, 0 code inconnu, 6 clients.
+
+## Agent
+
+```bash
+adk web agents           # puis choisir politique_agent
+```
+
+## Évaluation de la recherche
+
+```bash
+python eval/eval_recherche.py --verifier     # contrôle le fichier de cas (sans base ni API)
+python eval/eval_recherche.py                # k = 8, avec et sans filtre client
+python eval/eval_recherche.py --k 5 --detail # autre k, et les résultats de chaque cas
+```
+
+Les cas sont dans `eval/cas_recherche.yaml`. Les 6 cas actuels sont des **exemples à valider**, à compléter jusqu'à une vingtaine. Le script lance chaque cas avec et sans filtre client, puis affiche par cas et au total :
+- le **rappel** : la part des codes attendus dans les `k` résultats ;
+- la **contamination** : le nombre de résultats d'un autre client ;
+- les codes interdits trouvés.
