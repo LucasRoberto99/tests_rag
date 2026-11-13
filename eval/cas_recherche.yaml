@@ -1,12 +1,12 @@
 # Jeu de questions de référence pour évaluer la RECHERCHE (pas l'agent).
 # Lancé par : python eval/eval_recherche.py
 #
-# ⚠ EXEMPLES À VALIDER ET À COMPLÉTER PAR LUCAS.
-#   Ces 6 cas ont été écrits pour montrer le format et couvrir les catégories
-#   (dépense sans client, repas client chez deux clients aux règles proches,
-#   variante d'écriture sans accent). Les codes ont été vérifiés dans
-#   data/extrait.md, mais le choix des codes ATTENDUS est un jugement métier :
-#   à relire, puis compléter jusqu'à une vingtaine de cas.
+# ⚠ CAS À RELIRE PAR LUCAS.
+#   20 cas : les 6 premiers montrent le format (repas-seul-bureau reformulé : la
+#   question ne parlait pas de montant, REP-IND-002 ne pouvait pas remonter) ; les
+#   14 suivants (section « Ajoutés ») ont été écrits par Claude. Tous les codes ont
+#   été vérifiés dans le texte de la politique, mais le choix des codes ATTENDUS
+#   est un jugement métier : à relire avant de s'appuyer sur les chiffres.
 #
 # Format d'un cas :
 #   id          identifiant court, unique
@@ -24,7 +24,7 @@
 cas:
   # --- Dépenses sans client -------------------------------------------------
   - id: repas-seul-bureau
-    question: "Je déjeune seul près de mon bureau, est-ce remboursable ?"
+    question: "Je déjeune seul près de mon bureau : est-ce remboursable, et jusqu'à combien ?"
     client: null
     attendus: [REP-IND-001, REP-IND-002]
     interdits: []
@@ -81,3 +81,139 @@ cas:
       filtre, le nom est normalisé en « L’Oréal Luxe ». Sans filtre, le plein
       texte français ne retire pas les accents : « Oreal » ne correspond pas à
       « Oréal », seul le vecteur peut rattraper le client.
+
+  # ===========================================================================
+  # Ajoutés (14 cas) : à relire
+  # ===========================================================================
+
+  # --- Dépenses sans client --------------------------------------------------
+  - id: alcool-repas-seul
+    question: "Un verre de vin pendant un déjeuner seul en déplacement est-il remboursé ?"
+    client: null
+    attendus: [ALC-GEN-001]
+    interdits: []
+    commentaire: >
+      Alcool refusé dans un repas individuel ou en déplacement sans client
+      (ALC-GEN-001). Les règles d'alcool des six clients ne doivent pas remonter.
+
+  - id: train-premiere-classe
+    question: "Puis-je voyager en première classe pour un trajet en train de 4 heures ?"
+    client: null
+    attendus: [TRP-TRN-001]
+    interdits: []
+    commentaire: >
+      Première classe admise seulement au-delà de 3 h 30, sans place standard et
+      avec un écart de prix d'au plus 35 % (TRP-TRN-001).
+
+  - id: vol-long-courrier
+    question: "Quelle classe est remboursée pour un vol direct Paris-Tokyo de 12 heures ?"
+    client: null
+    attendus: [AIR-GEN-001]
+    interdits: []
+    commentaire: >
+      Économique ; premium economy pour un vol direct de plus de 7 h si l'écart
+      de prix ne dépasse pas 40 % ; affaires refusée (AIR-GEN-001).
+
+  - id: indemnite-kilometrique
+    question: "Combien est remboursé le kilomètre avec ma voiture personnelle ?"
+    client: null
+    attendus: [CAR-PER-002, CAR-PER-001]
+    interdits: []
+    commentaire: >
+      0,45 €/km (CAR-PER-002), sous condition que les transports publics soient
+      indisponibles, inadaptés ou plus chers (CAR-PER-001).
+
+  - id: petit-dejeuner-hotel
+    question: "L'hôtel me facture 18 € de petit-déjeuner : combien est remboursé ?"
+    client: null
+    attendus: [BRK-GEN-002, BRK-GEN-001]
+    interdits: []
+    commentaire: >
+      Petit-déjeuner d'hôtel plafonné à 12 € (BRK-GEN-002, qui reprend le plafond
+      général de BRK-GEN-001), sauf plafond de ville ou de client.
+
+  - id: pourboire-taxi
+    question: "J'ai laissé 5 € de pourboire au chauffeur de taxi, est-ce remboursé ?"
+    client: null
+    attendus: [TRP-TAX-007]
+    interdits: []
+    commentaire: >
+      Pourboire chauffeur : limites locales de la section 15, 10 € au maximum
+      (TRP-TAX-007). TIP-GEN-001 (pourboires en général) serait un bonus.
+
+  - id: minibar
+    question: "J'ai pris une bière et une bouteille d'eau dans le minibar de l'hôtel"
+    client: null
+    attendus: [RMS-GEN-002]
+    interdits: []
+    commentaire: >
+      Minibar refusé, sauf eau quand aucune eau gratuite n'est disponible, 6 € par
+      nuit (RMS-GEN-002).
+
+  # --- Marque d'un groupe client : piège ---------------------------------------
+  - id: marque-dior
+    question: "Dîner avec une représentante de Dior : est-ce une dépense client remboursable ?"
+    client: null
+    attendus: [CLI-AUTH-004]
+    interdits: []
+    commentaire: >
+      Dior n'est pas un client autorisé, et une marque n'est jamais assimilée à son
+      groupe (LVMH) : traitement suspendu (CLI-AUTH-004). Pas de client déclaré,
+      donc aucune règle LVMH ne doit remonter.
+
+  # --- Cas clients : mêmes sujets chez plusieurs clients -----------------------
+  - id: cadeau-lvmh
+    question: "Plafond d'un cadeau offert à un représentant LVMH"
+    client: "LVMH"
+    attendus: [CLI-LVMH-007, GFT-GEN-002]
+    interdits: [CLI-CHA-006, CLI-HER-010, CLI-KER-013, CLI-RIC-010, CLI-LOR-005]
+    commentaire: >
+      55 € par destinataire chez LVMH (CLI-LVMH-007), au lieu du plafond général de
+      45 € (GFT-GEN-002). Les règles cadeaux des autres clients sont proches.
+
+  - id: hotel-paris-lvmh
+    question: "Plafond d'une nuit d'hôtel à Paris pour une mission LVMH"
+    client: "LVMH"
+    attendus: [CLI-LVMH-009, HOT-GEN-002]
+    interdits: [CLI-CHA-010, CLI-LOR-011]
+    commentaire: >
+      155 € à Paris pour LVMH (CLI-LVMH-009), qui remplace le plafond général
+      (HOT-GEN-002). Chanel (145 €) et L'Oréal Luxe (160 €) ont la même règle
+      avec d'autres montants.
+
+  - id: alcool-chanel-majuscules
+    question: "Une bouteille de vin lors d'un dîner client CHANEL est-elle remboursée ?"
+    client: "CHANEL"
+    attendus: [CLI-CHA-004, ALC-GEN-002]
+    interdits: [CLI-LVMH-004, CLI-HER-004, CLI-KER-007, CLI-RIC-004, CLI-LOR-003]
+    commentaire: >
+      Aucun alcool chez Chanel (CLI-CHA-004), qui l'emporte sur la règle générale
+      (ALC-GEN-002 : alcool admis sauf si une règle client l'interdit). Variante
+      d'écriture admise par CAT-REF-007.
+
+  - id: alcool-richemont-suisse
+    question: "Plafond de l'alcool lors d'un dîner client Richemont à Zurich"
+    client: "Richemont"
+    attendus: [CLI-RIC-004, ALC-GEN-002]
+    interdits: [CLI-LVMH-004, CLI-CHA-004, CLI-HER-004, CLI-KER-007, CLI-LOR-003]
+    commentaire: >
+      22 CHF par participant en Suisse et 20 % de l'assiette (CLI-RIC-004), qui
+      renvoie à l'assiette définie par ALC-GEN-002.
+
+  - id: taxi-geneve-richemont
+    question: "Plafond d'un taxi à Genève pendant une mission Richemont"
+    client: "Richemont"
+    attendus: [CLI-RIC-008]
+    interdits: [CLI-LOR-010, CLI-CHA-008]
+    commentaire: >
+      80 CHF en zone urbaine, 120 CHF vers l'aéroport, sans majoration
+      géographique (CLI-RIC-008).
+
+  - id: journalier-hermes-sans-accent
+    question: "Plafond journalier d'une mission Hermes avec un aller-retour en train Paris-Lyon"
+    client: "Hermes"
+    attendus: [CLI-HER-002, FIN-PLA-002]
+    interdits: [CLI-LVMH-002, CLI-CHA-002, CLI-KER-015, CLI-RIC-014, CLI-LOR-014]
+    commentaire: >
+      210 € avec un trajet interurbain chez Hermès (CLI-HER-002), au lieu des
+      180 € généraux (FIN-PLA-002). Variante sans accent admise par CAT-REF-007.
