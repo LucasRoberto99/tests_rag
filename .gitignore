@@ -5,3 +5,4 @@ data/extrait.md
 data/regles.jsonl
 data/articles.jsonl
 *.db
+eval/resultats/

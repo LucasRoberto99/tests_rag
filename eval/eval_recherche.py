@@ -45,6 +45,9 @@ class Cas:
     attendus: list[str]
     interdits: list[str] = field(default_factory=list)
     commentaire: str = ""
+    # Pour eval_agent.py seulement : la réponse doit contenir l'une de ces
+    # formulations (montant, verdict). Ignoré par l'évaluation de la recherche.
+    verdict: list[str] = field(default_factory=list)
 
 
 def charger_cas(chemin: Path) -> list[Cas]:
@@ -57,7 +60,8 @@ def charger_cas(chemin: Path) -> list[Cas]:
         manquants = {"id", "question", "attendus"} - set(brut)
         if manquants:
             raise ValueError(f"cas n° {i} : champ(s) manquant(s) {sorted(manquants)}")
-        inconnus = set(brut) - {"id", "question", "client", "attendus", "interdits", "commentaire"}
+        inconnus = set(brut) - {"id", "question", "client", "attendus", "interdits", "commentaire",
+                                "verdict"}
         if inconnus:
             raise ValueError(f"cas {brut['id']} : champ(s) inconnu(s) {sorted(inconnus)}")
         if brut["id"] in vus:
@@ -69,7 +73,8 @@ def charger_cas(chemin: Path) -> list[Cas]:
                        client=brut.get("client") or None,
                        attendus=[str(c).strip().upper() for c in brut["attendus"]],
                        interdits=[str(c).strip().upper() for c in brut.get("interdits") or []],
-                       commentaire=str(brut.get("commentaire") or "").strip()))
+                       commentaire=str(brut.get("commentaire") or "").strip(),
+                       verdict=[str(v) for v in brut.get("verdict") or []]))
     return cas
 
 

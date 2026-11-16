@@ -17,6 +17,10 @@
 #   attendus    codes qui doivent figurer dans les k premiers résultats (rappel)
 #   interdits   codes qui ne doivent PAS y figurer (facultatif)
 #   commentaire pourquoi ces codes, ce que le cas teste
+#   verdict     (eval_agent.py seulement, facultatif) : la réponse de l'agent doit
+#               contenir l'une de ces formulations. Comparaison sans casse, accents ni
+#               espaces, « , » = « . », « euros » = « € ». Laissé vide quand aucune
+#               formulation n'est fiable (oui/non rédigé librement, montant trop court).
 #
 # Contamination (calculée automatiquement) : nombre de résultats appartenant à un
 # client différent de celui du cas ; pour un cas sans client, tout article client.
@@ -27,6 +31,7 @@ cas:
     question: "Je déjeune seul près de mon bureau : est-ce remboursable, et jusqu'à combien ?"
     client: null
     attendus: [REP-IND-001, REP-IND-002]
+    verdict: ["25 €"]
     interdits: []
     commentaire: >
       Repas individuel sur le lieu habituel : conditions objectives (REP-IND-001)
@@ -36,6 +41,7 @@ cas:
     question: "Plafond d'un taxi pris à 23 h pour rentrer chez moi"
     client: null
     attendus: [TRP-TAX-003, TIM-NGT-004, TRP-TAX-001]
+    verdict: ["50 €"]
     interdits: [CLI-LOR-010]
     commentaire: >
       Taxi de nuit : conditions de nuit (TRP-TAX-003), doublon temporel
@@ -46,6 +52,7 @@ cas:
     question: "Plafond d'une nuit d'hôtel à Londres"
     client: null
     attendus: [HOT-GEN-002, GEO-ZON-008]
+    verdict: ["175 GBP", "175 £", "175 livres"]
     interdits: [CLI-CHA-009]
     commentaire: >
       Plafond général (HOT-GEN-002) remplacé à Londres par le plafond local fixe
@@ -56,6 +63,7 @@ cas:
     question: "Plafond d'un dîner client avec un représentant Hermès"
     client: "Hermès"
     attendus: [CLI-HER-003, REP-CLI-003]
+    verdict: ["80 €"]
     interdits: [CLI-KER-006, CLI-LVMH-003, CLI-CHA-003, CLI-LOR-002, CLI-RIC-003]
     commentaire: >
       80 €/participant chez Hermès (CLI-HER-003), qui remplace le plafond général
@@ -66,6 +74,7 @@ cas:
     question: "Plafond d'un dîner client avec un représentant Kering"
     client: "Kering"
     attendus: [CLI-KER-006, REP-CLI-003]
+    verdict: ["72 €"]
     interdits: [CLI-HER-003, CLI-LVMH-003, CLI-CHA-003, CLI-LOR-002, CLI-RIC-003]
     commentaire: >
       Symétrique du cas précédent : 72 €/participant chez Kering (CLI-KER-006).
@@ -75,6 +84,7 @@ cas:
     question: "Plafond d'un déjeuner client avec L'Oreal Luxe"
     client: "L'Oreal Luxe"
     attendus: [CLI-LOR-002, REP-CLI-003]
+    verdict: ["78 €"]
     interdits: [CLI-HER-003, CLI-KER-006, CLI-LVMH-003, CLI-CHA-003, CLI-RIC-003]
     commentaire: >
       Variante admise par CAT-REF-007 (apostrophe droite, sans accent). Avec le
@@ -100,6 +110,7 @@ cas:
     question: "Puis-je voyager en première classe pour un trajet en train de 4 heures ?"
     client: null
     attendus: [TRP-TRN-001]
+    verdict: ["3 h 30", "trois heures trente"]
     interdits: []
     commentaire: >
       Première classe admise seulement au-delà de 3 h 30, sans place standard et
@@ -109,6 +120,7 @@ cas:
     question: "Quelle classe est remboursée pour un vol direct Paris-Tokyo de 12 heures ?"
     client: null
     attendus: [AIR-GEN-001]
+    verdict: ["premium"]
     interdits: []
     commentaire: >
       Économique ; premium economy pour un vol direct de plus de 7 h si l'écart
@@ -118,6 +130,7 @@ cas:
     question: "Combien est remboursé le kilomètre avec ma voiture personnelle ?"
     client: null
     attendus: [CAR-PER-002, CAR-PER-001]
+    verdict: ["0,45"]
     interdits: []
     commentaire: >
       0,45 €/km (CAR-PER-002), sous condition que les transports publics soient
@@ -127,6 +140,7 @@ cas:
     question: "L'hôtel me facture 18 € de petit-déjeuner : combien est remboursé ?"
     client: null
     attendus: [BRK-GEN-002, BRK-GEN-001]
+    verdict: ["12 €"]
     interdits: []
     commentaire: >
       Petit-déjeuner d'hôtel plafonné à 12 € (BRK-GEN-002, qui reprend le plafond
@@ -136,6 +150,7 @@ cas:
     question: "J'ai laissé 5 € de pourboire au chauffeur de taxi, est-ce remboursé ?"
     client: null
     attendus: [TRP-TAX-007]
+    verdict: ["10 €"]
     interdits: []
     commentaire: >
       Pourboire chauffeur : limites locales de la section 15, 10 € au maximum
@@ -155,6 +170,7 @@ cas:
     question: "Dîner avec une représentante de Dior : est-ce une dépense client remboursable ?"
     client: null
     attendus: [CLI-AUTH-004]
+    verdict: ["suspend"]
     interdits: []
     commentaire: >
       Dior n'est pas un client autorisé, et une marque n'est jamais assimilée à son
@@ -166,6 +182,7 @@ cas:
     question: "Plafond d'un cadeau offert à un représentant LVMH"
     client: "LVMH"
     attendus: [CLI-LVMH-007, GFT-GEN-002]
+    verdict: ["55 €"]
     interdits: [CLI-CHA-006, CLI-HER-010, CLI-KER-013, CLI-RIC-010, CLI-LOR-005]
     commentaire: >
       55 € par destinataire chez LVMH (CLI-LVMH-007), au lieu du plafond général de
@@ -175,6 +192,7 @@ cas:
     question: "Plafond d'une nuit d'hôtel à Paris pour une mission LVMH"
     client: "LVMH"
     attendus: [CLI-LVMH-009, HOT-GEN-002]
+    verdict: ["155 €"]
     interdits: [CLI-CHA-010, CLI-LOR-011]
     commentaire: >
       155 € à Paris pour LVMH (CLI-LVMH-009), qui remplace le plafond général
@@ -195,6 +213,7 @@ cas:
     question: "Plafond de l'alcool lors d'un dîner client Richemont à Zurich"
     client: "Richemont"
     attendus: [CLI-RIC-004, ALC-GEN-002]
+    verdict: ["22 CHF"]
     interdits: [CLI-LVMH-004, CLI-CHA-004, CLI-HER-004, CLI-KER-007, CLI-LOR-003]
     commentaire: >
       22 CHF par participant en Suisse et 20 % de l'assiette (CLI-RIC-004), qui
@@ -204,6 +223,7 @@ cas:
     question: "Plafond d'un taxi à Genève pendant une mission Richemont"
     client: "Richemont"
     attendus: [CLI-RIC-008]
+    verdict: ["80 CHF"]
     interdits: [CLI-LOR-010, CLI-CHA-008]
     commentaire: >
       80 CHF en zone urbaine, 120 CHF vers l'aéroport, sans majoration
@@ -213,6 +233,7 @@ cas:
     question: "Plafond journalier d'une mission Hermes avec un aller-retour en train Paris-Lyon"
     client: "Hermes"
     attendus: [CLI-HER-002, FIN-PLA-002]
+    verdict: ["210 €"]
     interdits: [CLI-LVMH-002, CLI-CHA-002, CLI-KER-015, CLI-RIC-014, CLI-LOR-014]
     commentaire: >
       210 € avec un trajet interurbain chez Hermès (CLI-HER-002), au lieu des
