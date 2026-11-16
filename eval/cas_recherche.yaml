@@ -7,6 +7,10 @@
 #   14 suivants (section « Ajoutés ») ont été écrits par Claude. Tous les codes ont
 #   été vérifiés dans le texte de la politique, mais le choix des codes ATTENDUS
 #   est un jugement métier : à relire avant de s'appuyer sur les chiffres.
+#   16/11/2026 : REP-CLI-003 (repas client général) retiré des cas repas client et
+#   BRK-GEN-001 du petit-déjeuner : la règle du client remplace REP-CLI-003, et
+#   BRK-GEN-002 reprend BRK-GEN-001. Les attendus sont les articles NÉCESSAIRES à la
+#   réponse (eval_agent.py mesure s'ils sont cités).
 #
 # Format d'un cas :
 #   id          identifiant court, unique
@@ -62,7 +66,7 @@ cas:
   - id: repas-client-hermes
     question: "Plafond d'un dîner client avec un représentant Hermès"
     client: "Hermès"
-    attendus: [CLI-HER-003, REP-CLI-003]
+    attendus: [CLI-HER-003]
     verdict: ["80 €"]
     interdits: [CLI-KER-006, CLI-LVMH-003, CLI-CHA-003, CLI-LOR-002, CLI-RIC-003]
     commentaire: >
@@ -73,7 +77,7 @@ cas:
   - id: repas-client-kering
     question: "Plafond d'un dîner client avec un représentant Kering"
     client: "Kering"
-    attendus: [CLI-KER-006, REP-CLI-003]
+    attendus: [CLI-KER-006]
     verdict: ["72 €"]
     interdits: [CLI-HER-003, CLI-LVMH-003, CLI-CHA-003, CLI-LOR-002, CLI-RIC-003]
     commentaire: >
@@ -83,7 +87,7 @@ cas:
   - id: repas-client-loreal-sans-accent
     question: "Plafond d'un déjeuner client avec L'Oreal Luxe"
     client: "L'Oreal Luxe"
-    attendus: [CLI-LOR-002, REP-CLI-003]
+    attendus: [CLI-LOR-002]
     verdict: ["78 €"]
     interdits: [CLI-HER-003, CLI-KER-006, CLI-LVMH-003, CLI-CHA-003, CLI-RIC-003]
     commentaire: >
@@ -110,7 +114,7 @@ cas:
     question: "Puis-je voyager en première classe pour un trajet en train de 4 heures ?"
     client: null
     attendus: [TRP-TRN-001]
-    verdict: ["3 h 30", "trois heures trente"]
+    verdict: ["3 h 30", "3 heures 30", "3 heures et 30", "trois heures trente"]
     interdits: []
     commentaire: >
       Première classe admise seulement au-delà de 3 h 30, sans place standard et
@@ -139,7 +143,7 @@ cas:
   - id: petit-dejeuner-hotel
     question: "L'hôtel me facture 18 € de petit-déjeuner : combien est remboursé ?"
     client: null
-    attendus: [BRK-GEN-002, BRK-GEN-001]
+    attendus: [BRK-GEN-002]
     verdict: ["12 €"]
     interdits: []
     commentaire: >

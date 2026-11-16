@@ -231,6 +231,31 @@ Principe : un administrateur peut remplacer le PDF ; le code doit continuer à f
 - **Contrat vérifié à l'ingestion** : aucune section, aucun article codé ou aucune section client arrête l'ingestion avec un message qui dit ce qui était attendu.
 - **Consignes et outils** : plus de « FIN-EXP-2026 », de « sections 1 à 44 » ni d'exemples de codes ou de clients ; la plage de sections est lue en base. `extraire.py` prend l'unique PDF de `data/`, quel que soit son nom.
 
+## Évaluation de l'agent (16/11/2026, 20 cas, 1 passage)
+
+`eval/eval_agent.py --socle 3,5,42.5` : l'agent sans socle, puis avec l'ancien socle injecté.
+
+| | Sans socle | Avec l'ancien socle |
+| --- | --- | --- |
+| Articles attendus cités | 88 % | 90 % |
+| Articles attendus lus | 98 % | 100 % |
+| Verdicts justes | 16/17 (17/17 en réalité, voir ci-dessous) | 17/17 |
+| Tokens d'entrée par question | **26 467** | 36 479 (+38 %) |
+| Appels d'outils, durée | 5,2 / 27 s | 5,0 / 28 s |
+
+**Décision : le socle reste supprimé.** Aucune différence de justesse, et environ 10 000 tokens d'entrée de moins par question.
+
+- `train-premiere-classe` : verdict juste, mais écrit « 3 heures et 30 minutes », formulation absente du cas (corrigé).
+- `taxi-nuit` : sans socle, `TIM-NGT-004` n'est pas trouvé, mais le verdict (50 €) est juste ; un seul passage ne permet pas de conclure.
+- `marque-dior` : « suspendu, à reformuler au nom de LVMH », avec `CLI-AUTH-004`, dans les deux variantes. L'agent compense en plusieurs étapes ce que la recherche seule ratait : la matrice `42.4` n'est pas nécessaire au socle.
+
+**Problèmes communs aux deux variantes, corrigés :**
+
+- **Attendus trop exigeants** : `REP-CLI-003` (remplacé par la règle du client) et `BRK-GEN-001` (repris par `BRK-GEN-002`) n'étaient cités dans aucune variante. Ils sont retirés des cas.
+- **Parcours des clients sur des questions sans client** : sur `hotel-londres`, 13 appels d'outils. L'agent appelait la recherche avec un faux client (« Inconnu », « faux_client ») pour obtenir la liste des clients dans le message d'erreur, puis interrogeait les six clients un par un, et citait la règle Chanel (`CLI-CHA-009`) dans une réponse générale. Corrections :
+  - un client inconnu ne renvoie plus d'erreur avec la liste des clients, mais les règles générales avec un avertissement. La liste des clients admis est une règle de la politique, que la recherche trouve comme les autres ;
+  - consigne : une question sans client porte sur les règles générales ; ne pas parcourir les règles propres à chaque client.
+
 ## Choix assumés
 
 - **`calculer` retiré** : les calculs sont simples, et l'outil ajoutait de la latence et du coût. Supprimer le code mort dans `tools.py` et corriger la docstring, qui annonce encore « Les 4 outils ».
@@ -259,7 +284,7 @@ Choix faits à la mise en œuvre :
 - **Journal de consolidation non indexé** : il est informatif (la disposition finale le dit), et il cite des dizaines de codes qu'il ne fait que lister. La recherche le ferait remonter sur presque toutes les questions. Même traitement pour la note de version et le sommaire, en tête du document.
 - **Forme des renvois** : un code (`FIN-HIE-007`) ou un numéro de bloc (`42.5`) se lit avec `lire_regle` ; une section entière est stockée sous la forme `section 13` et se lit avec `lister_section`. « sections 34 à 39 » donne les six sections ; « sections 1 à 44 », qui désigne tout le document, est ignoré.
 - **Filtre actif sans client** : seules les règles générales sont cherchées (`client IS NULL`).
-- **Client inconnu** : `rechercher_regles` renvoie une erreur avec la liste des clients autorisés, sans lancer de recherche.
+- **Client inconnu** : d'abord une erreur avec la liste des clients autorisés, puis, depuis le 16/11, une recherche sur les règles générales avec un avertissement, sans la liste (voir « Évaluation de l'agent »).
 - **Deux défauts d'extraction corrigés en plus** : le pied de page « Page N » restait dans le texte et cassait une phrase de `FIN-DAT-007` au recollage des pages ; deux titres débordent sur le corps dans le PDF lui-même (`FIN-PLA-007` « … facturé », `CTL-COH-001` « … déclaration »).
 - **Schéma** : les tables `regles` et `fragments` sont remplacées par `sections` et `articles`. Il faut recréer le volume Docker (`docker compose down -v`).
 
