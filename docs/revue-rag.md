@@ -157,7 +157,104 @@ Le filtre est utile s'il réduit la contamination **sans faire baisser le rappel
 
 **Observation hors API, à confirmer par l'évaluation.** Seule la moitié plein texte a pu être mesurée ici. En mode OU, `ts_rank_cd` ne pondère pas les mots rares : « client » ou « plafond » pèsent autant que « Hermès ». Résultat : pour « Plafond d'un dîner client avec un représentant Hermès », `CLI-HER-003` n'arrive que 52e en plein texte, même avec le filtre, donc hors des 25 candidats. Il ne peut remonter que par le vecteur. Par ailleurs, la configuration `french` ne retire pas les accents : sans filtre, « Oreal » ne correspond pas à « Oréal ».
 
+### Premiers résultats (6 cas d'exemple, k = 8, 13/11/2026)
+
+| | Avec filtre | Sans filtre |
+| --- | --- | --- |
+| Rappel moyen | 75 % | 78 % |
+| Contamination | **0** | **9** (6 cas sur 6) |
+| Codes interdits remontés | 0 | 5 |
+
+- **Filtre client : conservé.** Le rappel est équivalent, mais sans filtre chaque recherche remonte des règles d'autres clients. Exemple : « Plafond d'une nuit d'hôtel à Londres », sans client, remonte `CLI-CHA-009 Hôtel à Londres` (Chanel) en 2e position. À confirmer sur une vingtaine de cas.
+- **Le nom du client dans la question ne suffit pas :** même avec « Hermès » ou « Kering » dans la question, `CLI-HER-003` et `CLI-KER-006` manquent.
+
+### Problème révélé : la fusion RRF étouffe les meilleurs résultats vectoriels
+
+`CLI-KER-006` est **1er en vectoriel** mais absent des 25 candidats plein texte : son score RRF vaut au mieux `1/(60+1)` = 0,0164. Or tout article présent dans les deux listes, même au 25e rang, obtient au moins `2/(60+25)` = 0,0235. **N'importe quel article présent dans les deux listes passe donc devant le 1er vectoriel absent du plein texte.**
+
+Les articles clients sont justement ceux qui ratent le plein texte : très courts, ils perdent contre les articles longs qui répètent « plafond » ou « client » (pas de normalisation par la longueur, mode OU). À l'inverse, des articles hors sujet (`FIN-STA-003`, `FIN-HIE-007`) entrent grâce au plein texte seul.
+
+### Leviers testés
+
+`Reglages` (dans `agents/politique_agent/db.py`) rend la recherche paramétrable. `eval_recherche.py --variantes` compare, sur les mêmes embeddings et avec filtre :
+
+| Variante | Levier |
+| --- | --- |
+| actuel (rrf 60) | référence |
+| rrf 20, rrf 10 | constante RRF plus petite : les premiers rangs pèsent plus. Avec 10, un 1er vectoriel vaut `1/11` = 0,091 et passe devant tout article classé au-delà du 12e rang dans les deux listes |
+| norm. log, norm. longueur | normalisation de `ts_rank_cd` (1 : `1 + log(longueur)`, 2 : longueur) : les articles courts ne sont plus pénalisés |
+| titre x10 | chemin (section, code, titre) au poids A, corps au poids D : « Repas client », « Kering » dans le titre comptent davantage |
+| vec x2 | la liste vectorielle compte double dans la fusion |
+| rrf 20 / rrf 10 + titre + log | combinaisons |
+
+Un levier à la fois d'abord, pour savoir ce qui change quoi.
+
+### Résultats (20 cas, k = 8, avec filtre, 13/11/2026)
+
+| Variante | Rappel moyen | Cas complets | Cas dégradés par rapport à rrf 60 |
+| --- | --- | --- | --- |
+| rrf 60 (ancien réglage) | 80 % | 14/20 | — |
+| rrf 20 | 82 % | 15/20 | aucun |
+| **rrf 10** | **92 %** | **18/20** | **aucun** |
+| norm. log | 80 % | 14/20 | aucun |
+| norm. longueur | 85 % | 15/20 | hotel-londres, alcool-chanel, alcool-richemont |
+| titre x10 | 83 % | 15/20 | taxi-nuit |
+| vec x2 | 82 % | 15/20 | aucun |
+| rrf 20 + titre + log | 86 % | 15/20 | taxi-nuit, alcool-chanel |
+| rrf 10 + titre + log | 86 % | 15/20 | taxi-nuit, alcool-chanel |
+
+Contamination : 0 pour toutes les variantes (filtre client actif).
+
+**Décision : `REGLAGES_AGENT = Reglages(rrf_k=10)`.** C'est la meilleure variante et la seule à corriger les cas clients sans rien casser. Elle avait été repérée sur les 6 premiers cas ; sur les 14 cas ajoutés ensuite, qui n'ont pas servi à la choisir, elle corrige `alcool-repas-seul` et `hotel-paris-lvmh` et n'en dégrade aucun.
+
+- **Pourquoi rrf 10 et pas rrf 20 :** avec 10, un 1er vectoriel vaut `1/11` = 0,091 et passe devant tout article classé au-delà du 12e rang dans les deux listes. Avec 20, `1/21` = 0,048 reste sous la plupart des articles présents dans les deux listes.
+- **Pourquoi « vec x2 » ne suffit pas :** doubler le poids du vectoriel double aussi la part vectorielle des articles présents dans les deux listes, qui gardent en plus leur bonus plein texte.
+- **Pourquoi pas le titre ni la normalisation :** ils agissent sur le classement plein texte et déplacent d'autres articles au passage ; combinés à rrf 10, ils font moins bien que rrf 10 seul.
+
+**Deux cas échouent dans toutes les variantes**, donc pour une autre raison que le réglage :
+
+- `repas-seul-bureau` / `REP-IND-002` : l'article tient en une phrase (« Le plafond général est de 25 € par personne… ») sans mot commun avec la question. L'agent trouve `REP-IND-001` et peut lire la section 11 avec `lister_section`.
+- `marque-dior` / `CLI-AUTH-004` : l'article cite « Dior » mot pour mot, mais c'est le seul mot qu'il partage avec la question. En mode OU, sans pondération des mots rares, « Dior » ne pèse pas plus que « dépense » ou « client » ; en vectoriel, `CLI-AUTH-001` (« Liste exhaustive ») est plus proche. Avec ce seul article, l'agent conclurait à un refus, alors que la politique prévoit une suspension. Ajouter la matrice `42.4` au socle a été envisagé puis écarté : ce serait écrire un numéro de section dans le code (voir « Indépendance vis-à-vis du PDF »). Limite connue, mesurée par `eval_agent.py`.
+
+**Levier d'architecture, indépendant du classement :** une section client ne compte que 14 ou 15 articles. Quand un client est déclaré, la section entière peut être ajoutée au contexte de l'agent de décision ; la recherche n'a plus qu'à trouver les règles générales.
+
 ---
+
+## Indépendance vis-à-vis du PDF (16/11/2026)
+
+Principe : un administrateur peut remplacer le PDF ; le code doit continuer à fonctionner. Le code ne contient donc que le **format** attendu du document, jamais son **contenu**. Détail dans [contrat-format.md](contrat-format.md).
+
+- **Socle supprimé.** `SOCLE = ["3", "5", "42.5"]` injectait à chaque tour des sections désignées par leur numéro dans la v3.3. Avec une autre version, l'agent aurait reçu de mauvais textes sans aucune erreur. Les consignes demandent désormais à l'agent de chercher lui-même les règles transverses (priorité entre règles, états d'une demande, plafonds journaliers et cumuls, ordre de calcul, admissibilité du client).
+- **Effet mesuré par `eval/eval_agent.py --socle 3,5,42.5`**, qui compare l'agent sans socle et avec ces articles injectés. La recherche n'est pas concernée : `eval_recherche.py` donne les mêmes chiffres avec ou sans socle.
+- **« Fin du document »** remplacé par une règle de format : le premier titre non numéroté de même niveau qu'une section termine le corps normatif. Seul effet sur la v3.3 : la ligne « Fin du document » reste dans le texte du bloc `44`.
+- **Sections client** : la formulation « Règles applicables aux missions X » est conservée, mais comme règle explicite du contrat ; l'ingestion s'arrête si aucune section client n'est trouvée.
+- **Contrat vérifié à l'ingestion** : aucune section, aucun article codé ou aucune section client arrête l'ingestion avec un message qui dit ce qui était attendu.
+- **Consignes et outils** : plus de « FIN-EXP-2026 », de « sections 1 à 44 » ni d'exemples de codes ou de clients ; la plage de sections est lue en base. `extraire.py` prend l'unique PDF de `data/`, quel que soit son nom.
+
+## Évaluation de l'agent (16/11/2026, 20 cas, 1 passage)
+
+`eval/eval_agent.py --socle 3,5,42.5` : l'agent sans socle, puis avec l'ancien socle injecté.
+
+| | Sans socle | Avec l'ancien socle |
+| --- | --- | --- |
+| Articles attendus cités | 88 % | 90 % |
+| Articles attendus lus | 98 % | 100 % |
+| Verdicts justes | 16/17 (17/17 en réalité, voir ci-dessous) | 17/17 |
+| Tokens d'entrée par question | **26 467** | 36 479 (+38 %) |
+| Appels d'outils, durée | 5,2 / 27 s | 5,0 / 28 s |
+
+**Décision : le socle reste supprimé.** Aucune différence de justesse, et environ 10 000 tokens d'entrée de moins par question.
+
+- `train-premiere-classe` : verdict juste, mais écrit « 3 heures et 30 minutes », formulation absente du cas (corrigé).
+- `taxi-nuit` : sans socle, `TIM-NGT-004` n'est pas trouvé, mais le verdict (50 €) est juste ; un seul passage ne permet pas de conclure.
+- `marque-dior` : « suspendu, à reformuler au nom de LVMH », avec `CLI-AUTH-004`, dans les deux variantes. L'agent compense en plusieurs étapes ce que la recherche seule ratait : la matrice `42.4` n'est pas nécessaire au socle.
+
+**Problèmes communs aux deux variantes, corrigés :**
+
+- **Attendus trop exigeants** : `REP-CLI-003` (remplacé par la règle du client) et `BRK-GEN-001` (repris par `BRK-GEN-002`) n'étaient cités dans aucune variante. Ils sont retirés des cas.
+- **Parcours des clients sur des questions sans client** : sur `hotel-londres`, 13 appels d'outils. L'agent appelait la recherche avec un faux client (« Inconnu », « faux_client ») pour obtenir la liste des clients dans le message d'erreur, puis interrogeait les six clients un par un, et citait la règle Chanel (`CLI-CHA-009`) dans une réponse générale. Corrections :
+  - un client inconnu ne renvoie plus d'erreur avec la liste des clients, mais les règles générales avec un avertissement. La liste des clients admis est une règle de la politique, que la recherche trouve comme les autres ;
+  - consigne : une question sans client porte sur les règles générales ; ne pas parcourir les règles propres à chaque client.
 
 ## Choix assumés
 
@@ -187,7 +284,7 @@ Choix faits à la mise en œuvre :
 - **Journal de consolidation non indexé** : il est informatif (la disposition finale le dit), et il cite des dizaines de codes qu'il ne fait que lister. La recherche le ferait remonter sur presque toutes les questions. Même traitement pour la note de version et le sommaire, en tête du document.
 - **Forme des renvois** : un code (`FIN-HIE-007`) ou un numéro de bloc (`42.5`) se lit avec `lire_regle` ; une section entière est stockée sous la forme `section 13` et se lit avec `lister_section`. « sections 34 à 39 » donne les six sections ; « sections 1 à 44 », qui désigne tout le document, est ignoré.
 - **Filtre actif sans client** : seules les règles générales sont cherchées (`client IS NULL`).
-- **Client inconnu** : `rechercher_regles` renvoie une erreur avec la liste des clients autorisés, sans lancer de recherche.
+- **Client inconnu** : d'abord une erreur avec la liste des clients autorisés, puis, depuis le 16/11, une recherche sur les règles générales avec un avertissement, sans la liste (voir « Évaluation de l'agent »).
 - **Deux défauts d'extraction corrigés en plus** : le pied de page « Page N » restait dans le texte et cassait une phrase de `FIN-DAT-007` au recollage des pages ; deux titres débordent sur le corps dans le PDF lui-même (`FIN-PLA-007` « … facturé », `CTL-COH-001` « … déclaration »).
 - **Schéma** : les tables `regles` et `fragments` sont remplacées par `sections` et `articles`. Il faut recréer le volume Docker (`docker compose down -v`).
 
