@@ -1,6 +1,7 @@
 """Étape 1 — PDF -> texte Markdown nettoyé.
 
-Usage : python ingestion/extraire.py [data/FIN-EXP-2026.pdf]
+Usage : python ingestion/extraire.py [chemin/vers/politique.pdf]
+        (sans argument : l'unique PDF du dossier data/, quel que soit son nom)
 Sortie : data/extrait.md  (à OUVRIR et LIRE : la qualité du RAG commence ici)
 
 Le fichier contient des marqueurs <!-- page N --> pour que decouper.py sache
@@ -15,7 +16,7 @@ from pathlib import Path
 import pymupdf4llm
 
 RACINE = Path(__file__).resolve().parent.parent
-PDF_PAR_DEFAUT = RACINE / "data" / "FIN-EXP-2026.pdf"
+DOSSIER_DATA = RACINE / "data"
 SORTIE = RACINE / "data" / "extrait.md"
 
 # Marges ignorées (en points, 72 pt = 1 pouce) : (gauche, haut, droite, bas).
@@ -86,8 +87,18 @@ def recoller(pages: list[tuple[int, str]]) -> str:
     return "\n".join(morceaux).strip() + "\n"
 
 
+def pdf_par_defaut() -> Path:
+    """L'unique PDF de data/ : remplacer la politique = remplacer ce fichier."""
+    pdfs = sorted(DOSSIER_DATA.glob("*.pdf"))
+    if len(pdfs) != 1:
+        noms = ", ".join(p.name for p in pdfs) or "aucun"
+        sys.exit(f"{len(pdfs)} PDF dans {DOSSIER_DATA} ({noms}) : n'en laisser qu'un, "
+                 "ou passer le chemin en argument.")
+    return pdfs[0]
+
+
 def main() -> None:
-    pdf = Path(sys.argv[1]) if len(sys.argv) > 1 else PDF_PAR_DEFAUT
+    pdf = Path(sys.argv[1]) if len(sys.argv) > 1 else pdf_par_defaut()
     if not pdf.exists():
         sys.exit(f"PDF introuvable : {pdf}")
     pages = extraire_pages(pdf)

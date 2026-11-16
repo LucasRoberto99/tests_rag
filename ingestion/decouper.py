@@ -7,17 +7,24 @@ Stratégie (voir docs/revue-rag.md, §1) : UNE unité = UN ARTICLE.
 - Chaque article codé ("###### **FIN-PLA-002 - Titre**") devient une ligne,
   identifiée par son code. Pas de sous-découpage par taille, pas de fusion des
   petits articles, pas de parent plus gros : les articles sont courts.
-- Le texte situé dans une section mais hors de tout article (introduction de la
-  section 42, matrices 42.1 à 42.5, section 44) devient un BLOC, unité à part
-  entière identifiée par son numéro ("42", "42.1", "44").
-- Ce qui suit la fin du corps normatif ("Fin du document", journal de
-  consolidation) est informatif : il n'est PAS indexé.
+- Le texte situé dans une section mais hors de tout article (introduction de
+  section, matrices, tableaux) devient un BLOC, unité à part entière identifiée
+  par son numéro ("12" pour l'introduction de la section 12, "12.3" pour un bloc).
+- Ce qui suit la fin du corps normatif (premier titre NON numéroté de même niveau
+  qu'une section : journal, historique…) est informatif : il n'est PAS indexé.
 - Le texte indexé (embedding et plein texte) est préfixé de son chemin :
-  "[36 Règles applicables aux missions Hermès › CLI-HER-003 Repas client]".
+  "[<section> <titre de section> › <code> <titre de l'article>]".
+
+AUCUN contenu de la politique n'est écrit dans ce fichier (pas de numéro de
+section, de code ou de nom de client) : seulement le FORMAT attendu, regroupé
+plus bas sous « Contrat de format » et décrit dans docs/contrat-format.md.
+Un administrateur peut remplacer le PDF : si le nouveau respecte le contrat,
+l'ingestion fonctionne ; sinon elle s'arrête avec un rapport.
 
 L'ingestion affiche un rapport et s'arrête (code de sortie 1) sur les
-incohérences bloquantes : code en double, article vide, code réparable de
-plusieurs façons.
+incohérences bloquantes : contrat de format non respecté (aucune section, aucun
+article codé, aucune section client), code en double, article vide, code
+réparable de plusieurs façons.
 """
 
 import json
@@ -32,24 +39,33 @@ RACINE = Path(__file__).resolve().parent.parent
 ENTREE = RACINE / "data" / "extrait.md"
 SORTIE = RACINE / "data" / "articles.jsonl"
 
+# ---------------------------------------------------------------------------
+# Contrat de format (docs/contrat-format.md)
+# Toutes les hypothèses sur la FORME du document sont ici, et seulement ici.
+# ---------------------------------------------------------------------------
+
 # Motif d'un code d'article : FIN-PLA-002, CLI-AUTH-004, CLI-LVMH-014…
 MOTIF_CODE = r"[A-Z]{2,4}-[A-Z]{2,4}-\d{3}"
 CODE = re.compile(rf"\b{MOTIF_CODE}\b")
 
 MARQUEUR_PAGE = re.compile(r"^<!-- page (\d+) -->$")
-# "### **36. Règles applicables aux missions Hermès**"
-TITRE_SECTION = re.compile(r"^#{1,4}\s*\*\*(\d{1,3})\.\s+(.+?)\*\*\s*$")
-# "##### **42.1 Repas**" : bloc numéroté sans code (matrices)
+# Titre de section numéroté : "### **12. Repas en déplacement**"
+TITRE_SECTION = re.compile(r"^(#{1,4})\s*\*\*(\d{1,3})\.\s+(.+?)\*\*\s*$")
+# Bloc numéroté sans code (matrice, tableau) : "##### **12.3 Titre**"
 TITRE_BLOC = re.compile(r"^#{1,6}\s*\*\*(\d{1,3}\.\d{1,3})\.?\s+(.+?)\*\*\s*$")
-# "###### **FIN-PLA-002 - Plafond journalier global**"
+# Titre d'article : "###### **ABC-DEF-001 - Titre de l'article**"
 TITRE_ARTICLE = re.compile(rf"^#{{1,6}}\s*\*\*({MOTIF_CODE})\s+[-–]\s+(.+?)\*\*\s*$")
-# Titre de niveau section sans numéro ("Journal de consolidation…") ou fin du
-# document : tout ce qui suit est hors corps normatif.
-TITRE_NON_NUMEROTE = re.compile(r"^#{1,4}\s+\S")
-FIN_DOCUMENT = re.compile(r"^#{1,6}\s*\*\*Fin du document", re.I)
+# Fin du corps normatif : premier titre NON numéroté d'un niveau égal ou
+# supérieur à celui des titres de section (journal, historique…). Un titre non
+# numéroté plus petit (sous-titre dans une section) reste dans la section.
+TITRE = re.compile(r"^(#{1,6})\s+\S")
 
-# Client : section "Règles applicables aux missions X" -> client = X.
+# Section client : son titre suit cette formulation, avec le nom du client à la
+# fin. Les articles de cette section ont client = ce nom ; les autres sont
+# généraux. Le document doit en contenir au moins une.
 SECTION_CLIENT = re.compile(r"^Règles applicables aux missions (.+)$")
+
+# ---------------------------------------------------------------------------
 
 # Mot qui RESSEMBLE à un code, y compris abîmé par l'extraction :
 #   "FIN-HIE-007" (intact), "FINHIE-007" (tiret supprimé par pymupdf4llm),
@@ -101,6 +117,7 @@ def decouper(markdown: str, rapport: Rapport) -> list[Article]:
     courant: Article | None = None   # unité qui reçoit les lignes de texte
     page = None
     hors_corps = False
+    niveau_section = None  # nombre de "#" des titres de section (fixé par le premier)
 
     def nouvelle(code, nature, titre) -> Article:
         a = Article(code=code, nature=nature, section=section, section_titre=section_titre,
@@ -114,14 +131,17 @@ def decouper(markdown: str, rapport: Rapport) -> list[Article]:
             page = int(m.group(1))
             continue
         if m := TITRE_SECTION.match(s):
-            section, section_titre = m.group(1), m.group(2).strip()
+            section, section_titre = m.group(2), m.group(3).strip()
+            niveau = len(m.group(1))
+            niveau_section = niveau if niveau_section is None else min(niveau_section, niveau)
             hors_corps = False
             # bloc d'introduction de la section ; écarté plus bas s'il reste vide
             courant = nouvelle(section, "bloc", section_titre)
             continue
         if section is None:
             continue  # page de garde, note de version, sommaire : non indexés
-        if FIN_DOCUMENT.match(s) or (TITRE_NON_NUMEROTE.match(s) and not TITRE_BLOC.match(s)):
+        if ((m := TITRE.match(s)) and len(m.group(1)) <= niveau_section
+                and not TITRE_ARTICLE.match(s) and not TITRE_BLOC.match(s)):
             rapport.hors_corps.append(s.strip("#* "))
             hors_corps, courant = True, None
             continue
@@ -301,6 +321,21 @@ def afficher_rapport(unites: list[Article], rapport: Rapport) -> None:
         print(f"✗ ERREUR : {e}")
 
 
+def verifier_contrat(unites: list[Article], rapport: Rapport) -> None:
+    """Le document respecte-t-il le contrat de format ? Sinon l'index serait
+    faux sans que rien ne le signale : on s'arrête (docs/contrat-format.md)."""
+    if not unites:
+        rapport.erreurs.append("contrat de format : aucune section numérotée trouvée "
+                               "(titre attendu : « N. Titre »)")
+        return
+    if not any(a.nature == "article" for a in unites):
+        rapport.erreurs.append("contrat de format : aucun article codé trouvé "
+                               f"(titre attendu : « CODE - Titre », CODE au format {MOTIF_CODE})")
+    if not any(a.client for a in unites):
+        rapport.erreurs.append("contrat de format : aucune section client trouvée "
+                               f"(titre attendu : « {SECTION_CLIENT.pattern.strip('^$').replace('(.+)', '<Client>')} »)")
+
+
 def main() -> None:
     rapport = Rapport()
     unites = decouper(ENTREE.read_text(encoding="utf-8"), rapport)
@@ -310,6 +345,7 @@ def main() -> None:
     for a in unites:
         if not a.texte:
             rapport.erreurs.append(f"unité sans texte : {a.code}")
+    verifier_contrat(unites, rapport)
 
     afficher_rapport(unites, rapport)
     if rapport.erreurs:
