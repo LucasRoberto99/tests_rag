@@ -214,11 +214,22 @@ Contamination : 0 pour toutes les variantes (filtre client actif).
 **Deux cas échouent dans toutes les variantes**, donc pour une autre raison que le réglage :
 
 - `repas-seul-bureau` / `REP-IND-002` : l'article tient en une phrase (« Le plafond général est de 25 € par personne… ») sans mot commun avec la question. L'agent trouve `REP-IND-001` et peut lire la section 11 avec `lister_section`.
-- `marque-dior` / `CLI-AUTH-004` : l'article cite pourtant « Dior » mot pour mot. Reste à examiner avec `--detail`.
+- `marque-dior` / `CLI-AUTH-004` : l'article cite « Dior » mot pour mot, mais c'est le seul mot qu'il partage avec la question. En mode OU, sans pondération des mots rares, « Dior » ne pèse pas plus que « dépense » ou « client » ; en vectoriel, `CLI-AUTH-001` (« Liste exhaustive ») est plus proche. Avec ce seul article, l'agent conclurait à un refus, alors que la politique prévoit une suspension. Ajouter la matrice `42.4` au socle a été envisagé puis écarté : ce serait écrire un numéro de section dans le code (voir « Indépendance vis-à-vis du PDF »). Limite connue, mesurée par `eval_agent.py`.
 
 **Levier d'architecture, indépendant du classement :** une section client ne compte que 14 ou 15 articles. Quand un client est déclaré, la section entière peut être ajoutée au contexte de l'agent de décision ; la recherche n'a plus qu'à trouver les règles générales.
 
 ---
+
+## Indépendance vis-à-vis du PDF (16/11/2026)
+
+Principe : un administrateur peut remplacer le PDF ; le code doit continuer à fonctionner. Le code ne contient donc que le **format** attendu du document, jamais son **contenu**. Détail dans [contrat-format.md](contrat-format.md).
+
+- **Socle supprimé.** `SOCLE = ["3", "5", "42.5"]` injectait à chaque tour des sections désignées par leur numéro dans la v3.3. Avec une autre version, l'agent aurait reçu de mauvais textes sans aucune erreur. Les consignes demandent désormais à l'agent de chercher lui-même les règles transverses (priorité entre règles, états d'une demande, plafonds journaliers et cumuls, ordre de calcul, admissibilité du client).
+- **Effet mesuré par `eval/eval_agent.py --socle 3,5,42.5`**, qui compare l'agent sans socle et avec ces articles injectés. La recherche n'est pas concernée : `eval_recherche.py` donne les mêmes chiffres avec ou sans socle.
+- **« Fin du document »** remplacé par une règle de format : le premier titre non numéroté de même niveau qu'une section termine le corps normatif. Seul effet sur la v3.3 : la ligne « Fin du document » reste dans le texte du bloc `44`.
+- **Sections client** : la formulation « Règles applicables aux missions X » est conservée, mais comme règle explicite du contrat ; l'ingestion s'arrête si aucune section client n'est trouvée.
+- **Contrat vérifié à l'ingestion** : aucune section, aucun article codé ou aucune section client arrête l'ingestion avec un message qui dit ce qui était attendu.
+- **Consignes et outils** : plus de « FIN-EXP-2026 », de « sections 1 à 44 » ni d'exemples de codes ou de clients ; la plage de sections est lue en base. `extraire.py` prend l'unique PDF de `data/`, quel que soit son nom.
 
 ## Choix assumés
 
