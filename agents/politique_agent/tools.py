@@ -4,8 +4,11 @@ ADK transforme automatiquement chaque fonction en "tool" : le NOM, les TYPES des
 paramètres et la DOCSTRING sont envoyés au LLM, qui s'en sert pour décider quand
 et comment appeler l'outil. Les docstrings sont donc des consignes pour le modèle.
 
-L'unité est l'ARTICLE, identifié par son code ("CLI-HER-003"). Les matrices de
-décision et l'historique, sans code, sont identifiés par leur numéro ("42.5").
+L'unité est l'ARTICLE, identifié par son code. Les blocs sans code (matrices,
+tableaux) sont identifiés par leur numéro de bloc.
+
+Les docstrings et messages ne citent aucun code, client ou numéro de section de
+la politique : ils restent justes quand le PDF est remplacé (docs/contrat-format.md).
 """
 
 import re
@@ -30,7 +33,7 @@ def rechercher_regles(question: str, client: Optional[str] = None) -> dict:
 
     Args:
         question: la requête de recherche, en français.
-        client: nom du client si la dépense concerne un client (ex. "Hermès", "L'Oréal Luxe").
+        client: nom du client si la dépense concerne un client, tel qu'il est déclaré.
             Les règles générales et celles de ce client sont cherchées. Sans client,
             seules les règles générales sont cherchées.
 
@@ -42,7 +45,7 @@ def rechercher_regles(question: str, client: Optional[str] = None) -> dict:
         try:
             officiel = normaliser_client(client, clients_connus(conn))
         except ValueError as e:
-            return {"erreur": f"{e} Reformule avec l'un de ces noms (CAT-REF-007), ou "
+            return {"erreur": f"{e} Reformule avec l'un de ces noms, ou "
                               "relance sans client si la dépense est interne."}
         lignes = rechercher_articles(conn, question, officiel, k=K_RESULTATS)
         resultats = [
@@ -60,7 +63,7 @@ def rechercher_regles(question: str, client: Optional[str] = None) -> dict:
 
 
 def normaliser_codes(codes: list[str]) -> list[str]:
-    """" fin-hie-007 ", "FIN - HIE - 007" -> "FIN-HIE-007" ; "42.5." -> "42.5".
+    """" abc-def-001 ", "ABC - DEF - 001" -> "ABC-DEF-001" ; "12.3." -> "12.3".
     Dédoublonne en gardant le premier."""
     propres = []
     for c in codes:
@@ -79,8 +82,8 @@ def lire_regle(codes: list[str]) -> dict:
     être nécessaire de lire à leur tour.
 
     Args:
-        codes: liste de codes d'articles, ex. ["FIN-HIE-007", "GEO-ZON-005"], au plus 20.
-            Les matrices de décision et l'historique se lisent par leur numéro ("42.5", "44").
+        codes: liste de codes d'articles (au plus 20), tels qu'ils apparaissent dans
+            les résultats ou les renvois. Les blocs sans code se lisent par leur numéro.
 
     Returns:
         articles : les articles trouvés, dans l'ordre du document.
@@ -122,7 +125,8 @@ def lister_section(section: str) -> dict:
     Lis ensuite les articles utiles avec lire_regle.
 
     Args:
-        section: numéro de section, ex. "13" ou "42".
+        section: numéro de section, tel qu'il apparaît dans le chemin d'un article
+            ou dans un renvoi (« section N »).
     """
     section = re.sub(r"(?i)^\s*(section|§)\s*", "", section).strip().rstrip(".")
     with connexion() as conn:
@@ -130,7 +134,9 @@ def lister_section(section: str) -> dict:
             "SELECT titre, client FROM sections WHERE numero = %s", (section,)
         ).fetchone()
         if not tete:
-            return {"erreur": f"Section {section} introuvable (sections 1 à 44)."}
+            numeros = [n for (n,) in conn.execute("SELECT numero FROM sections ORDER BY ordre")]
+            plage = f"{numeros[0]} à {numeros[-1]}" if numeros else "aucune : lancer l'ingestion"
+            return {"erreur": f"Section {section} introuvable (sections {plage})."}
         lignes = conn.execute(
             "SELECT code, titre FROM articles WHERE section = %s ORDER BY ordre", (section,)
         ).fetchall()

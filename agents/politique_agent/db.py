@@ -96,8 +96,9 @@ def embedder(textes: list[str], tache: str) -> list[np.ndarray]:
 
 def cle_client(nom: str) -> str:
     """Clé de comparaison : sans casse, sans accents, sans apostrophes (droite ou
-    typographique) ni espaces. "L’Oréal Luxe", "L'Oreal Luxe", "LOréal Luxe" ->
-    "lorealluxe" : ce sont les variantes admises par CAT-REF-007."""
+    typographique) ni espaces. « L’Exemple Groupe », « L'Exemple groupe »,
+    « LExemple Groupe » -> « lexemplegroupe » : couvre les variantes typographiques
+    usuelles d'un nom de client (accents, casse, apostrophes)."""
     s = unicodedata.normalize("NFKD", nom)
     s = "".join(c for c in s if not unicodedata.combining(c))
     return re.sub(r"[^0-9a-z]", "", s.lower())
